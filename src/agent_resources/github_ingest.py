@@ -8,7 +8,7 @@ from datetime import timedelta
 import httpx
 import numpy as np
 import polars as pl
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 from tqdm.auto import tqdm
 
 from .clients import (
@@ -201,7 +201,7 @@ def run_github_discovery_and_pruning(
         )
         edges_rows = [
             e.model_dump()
-            for e in session.exec(select(SilverRepoTopic).where(SilverRepoTopic.source.like("seed:%"))).all()
+            for e in session.exec(select(SilverRepoTopic).where(col(SilverRepoTopic.source).like("seed:%"))).all()
         ]
         if not edges_rows:
             logger.warning("No seed co-occurrence edges found; skipping pruning funnel.")
@@ -263,8 +263,11 @@ def run_github_discovery_and_pruning(
             t.updated_at = utcnow()
         session.commit()
 
-        candidates = session.exec(select(SilverTopic).where(SilverTopic.status == "candidate")).all()
-        candidates.sort(key=lambda t: (t.name in CORE_ALLOWLIST, t.lexicon_match, t.signal_score, t.cooccurrence_count), reverse=True)
+        candidates = sorted(
+            session.exec(select(SilverTopic).where(SilverTopic.status == "candidate")).all(),
+            key=lambda t: (t.name in CORE_ALLOWLIST, t.lexicon_match, t.signal_score, t.cooccurrence_count),
+            reverse=True,
+        )
         selected = candidates[:top_candidates]
         for name in tqdm(
             [t.name for t in selected if t.repo_count is None or not is_cache_fresh(session, f"gh:topic_count:{t.name}", ttl_hours=720.0)],
@@ -302,7 +305,10 @@ def run_github_discovery_and_pruning(
                 borderline.append(t.name)
         session.commit()
 
-        for name in tqdm([n for n in borderline[:20] if session.get(SilverTopic, n).sample_agent_precision is None], desc="Sample-auditing borderline"):
+        for name in tqdm(
+            [n for n in borderline[:20] if (bt := session.get(SilverTopic, n)) is not None and bt.sample_agent_precision is None],
+            desc="Sample-auditing borderline",
+        ):
             items = gh_get(
                 "/search/repositories",
                 params={"q": f"topic:{name} archived:false fork:false", "sort": "stars", "order": "desc", "per_page": 10},

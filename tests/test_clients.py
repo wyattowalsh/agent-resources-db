@@ -1,7 +1,11 @@
-"""Unit tests for HTTP/2 clients, AIMD concurrency controller, rate-limit parsing, and Kaggle DB seeding."""
+"""Unit tests for HTTP/2 clients, dynamic AIMD concurrency, HTTP-date Retry-After, and Kaggle DB seeding."""
 from __future__ import annotations
 
-from datetime import UTC, datetime
+import asyncio
+import sqlite3
+import sys
+from datetime import UTC, datetime, timedelta
+from email.utils import format_datetime
 from pathlib import Path
 
 import httpx
@@ -14,6 +18,7 @@ from agent_resources.clients import (
     async_http2_map,
     close_all_clients,
     ensure_utc,
+    file_sha256,
     payload_sha256,
     run_async,
     seed_kaggle_input_db,
@@ -25,15 +30,20 @@ pytestmark = pytest.mark.unit
 HTTPS = "https" + "://"
 
 
-def test_parse_reset_delay_and_utc_helpers() -> None:
+def test_parse_reset_delay_numeric_epoch_and_http_date() -> None:
     assert _parse_reset_delay(None) is None
     assert _parse_reset_delay("invalid") is None
-    assert _parse_reset_delay("45", min_s=2.0, max_s=300.0) == 45.0
+    assert _parse_reset_delay("45", min_s=2.0, max_s=300.0) == 46.0
     assert _parse_reset_delay("0.5", min_s=2.0, max_s=300.0) == 2.0
     assert _parse_reset_delay("999", min_s=2.0, max_s=300.0) == 300.0
     future_epoch = datetime.now(UTC).timestamp() + 20.0
     delay = _parse_reset_delay(future_epoch, min_s=2.0, max_s=300.0)
-    assert delay is not None and 15.0 <= delay <= 25.0
+    assert delay is not None and 15.0 <= delay <= 26.0
+
+    # RFC-7231 HTTP-date header support
+    http_date = format_datetime(datetime.now(UTC) + timedelta(seconds=30), usegmt=True)
+    date_delay = _parse_reset_delay(http_date, min_s=2.0, max_s=300.0)
+    assert date_delay is not None and 25.0 <= date_delay <= 36.0
 
     assert ensure_utc(None) is None
     naive = datetime(2026, 1, 1, 12, 0, 0)
@@ -43,7 +53,7 @@ def test_parse_reset_delay_and_utc_helpers() -> None:
 
 
 def test_aimd_controller_throttle_and_recovery() -> None:
-    ctrl = AdaptiveRateController(max_concurrency=8, min_concurrency=1, base_delay_s=0.01, max_delay_s=1.0)
+    ctrl = AdaptiveRateController(max_concurrency=8, min_concurrency=1, base_delay_s=0.01, max_delay_s=1.0, recovery_streak=4)
     assert ctrl.current_limit == 8
     ctrl.record_throttle(retry_after_s=0.2)
     assert ctrl.current_limit == 4
@@ -53,8 +63,10 @@ def test_aimd_controller_throttle_and_recovery() -> None:
     assert ctrl.current_limit == 5
 
 
-def test_async_http2_map_with_mock_transport(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_async_http2_map_dynamic_aimd_and_retries(monkeypatch: pytest.MonkeyPatch) -> None:
     attempts: dict[str, int] = {}
+    in_flight = 0
+    peak_in_flight = 0
 
     def handler(request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -74,16 +86,24 @@ def test_async_http2_map_with_mock_transport(monkeypatch: pytest.MonkeyPatch) ->
         return orig_async_client(*args, **kwargs)
 
     monkeypatch.setattr(clients_mod.httpx, "AsyncClient", _patched_client)
-    ctrl = AdaptiveRateController(max_concurrency=3, min_concurrency=1, base_delay_s=0.0, max_delay_s=0.05)
+    ctrl = AdaptiveRateController(max_concurrency=4, min_concurrency=1, base_delay_s=0.0, max_delay_s=0.05)
+    ctrl.current_limit = 2  # Verify dynamic current_limit is enforced strictly below max_concurrency
 
     async def worker(client: httpx.AsyncClient, item: str) -> dict:
-        resp = await client.get(item)
-        resp.raise_for_status()
-        return resp.json()
+        nonlocal in_flight, peak_in_flight
+        in_flight += 1
+        peak_in_flight = max(peak_in_flight, in_flight)
+        try:
+            await asyncio.sleep(0.01)
+            resp = await client.get(item)
+            resp.raise_for_status()
+            return resp.json()
+        finally:
+            in_flight -= 1
 
     results = run_async(
         async_http2_map(
-            ["/ok", "/flaky", "/fail"],
+            ["/ok1", "/ok2", "/ok3", "/flaky", "/fail"],
             f"{HTTPS}example.test",
             {"Accept": "application/json"},
             worker,
@@ -93,38 +113,155 @@ def test_async_http2_map_with_mock_transport(monkeypatch: pytest.MonkeyPatch) ->
         )
     )
     by_item = {item: (res, err) for item, res, err in results}
-    assert by_item["/ok"][0] == {"path": "/ok"} and by_item["/ok"][1] is None
+    assert peak_in_flight <= 2
+    assert by_item["/ok1"][0] == {"path": "/ok1"} and by_item["/ok1"][1] is None
     assert by_item["/flaky"][0] == {"path": "/flaky"} and by_item["/flaky"][1] is None
     assert by_item["/fail"][0] is None and by_item["/fail"][1] is not None
 
 
-def test_stealth_and_seed_kaggle_input_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_seed_kaggle_input_db_integrity_and_streaming_sha256(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     db_path = tmp_path / "out" / "agent_resources_medallion.db"
-    db_path.parent.mkdir(parents=True)
+    monkeypatch.setattr(clients_mod, "WORK_DIR", tmp_path / "out")
+    monkeypatch.setattr(clients_mod, "ALEMBIC_DIR", tmp_path / "alembic")
     monkeypatch.setattr(clients_mod, "DB_PATH", db_path)
     monkeypatch.setattr(clients_mod, "IS_KAGGLE", False)
-    assert seed_kaggle_input_db() is False
+    assert seed_kaggle_input_db() is None
 
-    kaggle_in = tmp_path / "kaggle_input" / "agent-resources-db"
-    kaggle_in.mkdir(parents=True)
-    src_db = kaggle_in / "agent_resources_medallion.db"
-    src_db.write_bytes(b"sqlite-seed-bytes")
+    # Corrupted Kaggle input DB must be skipped by PRAGMA quick_check
+    kaggle_in = tmp_path / "kaggle_input"
+    bad_dir = kaggle_in / "bad-dataset"
+    bad_dir.mkdir(parents=True)
+    (bad_dir / "agent_resources_medallion.db").write_bytes(b"corrupted-not-sqlite")
+
     monkeypatch.setattr(clients_mod, "IS_KAGGLE", True)
-    monkeypatch.setattr(clients_mod, "KAGGLE_INPUT_ROOT", tmp_path / "kaggle_input")
-    assert seed_kaggle_input_db() is True
-    assert db_path.read_bytes() == b"sqlite-seed-bytes"
-    assert seed_kaggle_input_db() is True
+    monkeypatch.setattr(clients_mod, "KAGGLE_INPUT_ROOT", kaggle_in)
+    assert seed_kaggle_input_db() is None
 
+    # Valid SQLite DB passes PRAGMA quick_check and seeds cleanly
+    good_dir = kaggle_in / "good-dataset"
+    good_dir.mkdir(parents=True)
+    good_db = good_dir / "agent_resources_medallion.db"
+    with sqlite3.connect(good_db) as conn:
+        conn.execute("CREATE TABLE t (id INTEGER PRIMARY KEY);")
+        conn.commit()
+    seeded = seed_kaggle_input_db()
+    assert seeded == db_path and db_path.exists()
+    assert len(file_sha256(db_path)) == 64
+
+    # Existing valid DB short-circuits
+    assert seed_kaggle_input_db() == db_path
+
+    # stealth_get_text fallback via httpx when curl_cffi is unavailable
     class _FakeResp:
         text = f"<urlset><url><loc>{HTTPS}mcp.so/server/demo/org</loc></url></urlset>"
 
         def raise_for_status(self) -> None:
             return None
 
-    monkeypatch.setattr(clients_mod, "_cffi_requests", None)
-    monkeypatch.setattr(clients_mod.httpx, "get", lambda *a, **kw: _FakeResp())
+    class _FakeClient:
+        def get(self, url: str) -> _FakeResp:
+            return _FakeResp()
+
+    monkeypatch.setitem(sys.modules, "curl_cffi", None)
+    monkeypatch.setattr(clients_mod, "get_http_client", lambda *a, **kw: _FakeClient())
     assert "mcp.so/server/demo/org" in stealth_get_text(f"{HTTPS}mcp.so/sitemap.xml")
 
     monkeypatch.setattr(clients_mod, "ENABLE_CAMOUFOX_FALLBACK", False)
     assert stealth_browser_fetch([f"{HTTPS}mcp.so/servers"]) == {}
     close_all_clients()
+
+
+def test_retry_predicates_wait_strategies_and_sync_clients(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from agent_resources.clients import (
+        WaitGitHubRateLimit,
+        WaitStandardRateLimit,
+        _is_gh_retryable,
+        _is_registry_retryable,
+        _log_retry,
+        get_http_client,
+        get_secret,
+        gh_get,
+        gh_get_raw,
+        glama_get,
+        official_mcp_get,
+        pulsemcp_get,
+        resolve_runtime_secrets,
+    )
+
+    def _err(status: int, headers: dict[str, str] | None = None, text: str = "") -> httpx.HTTPStatusError:
+        req = httpx.Request("GET", f"{HTTPS}api.example.test/x")
+        return httpx.HTTPStatusError("err", request=req, response=httpx.Response(status, headers=headers or {}, text=text, request=req))
+
+    assert _is_gh_retryable(httpx.ConnectTimeout("t")) is True
+    assert _is_gh_retryable(_err(403, {"X-RateLimit-Remaining": "0"})) is True
+    assert _is_gh_retryable(_err(403, text="secondary rate limit")) is True
+    assert _is_gh_retryable(_err(429)) is True
+    assert _is_gh_retryable(_err(404)) is False
+    assert _is_gh_retryable(ValueError("x")) is False
+
+    assert _is_registry_retryable(TimeoutError("t")) is True
+    assert _is_registry_retryable(_err(503)) is True
+    assert _is_registry_retryable(_err(404)) is False
+    assert _is_registry_retryable(ValueError("x")) is False
+
+    gh_wait = WaitGitHubRateLimit()
+    rs_ra = SimpleNamespace(attempt_number=1, outcome=SimpleNamespace(exception=lambda: _err(429, {"Retry-After": "10"})), next_action=SimpleNamespace(sleep=11.0))
+    assert gh_wait(rs_ra) == 11.0
+    rs_reset = SimpleNamespace(attempt_number=1, outcome=SimpleNamespace(exception=lambda: _err(403, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "12"})), next_action=None)
+    assert gh_wait(rs_reset) == 13.0
+    rs_fb = SimpleNamespace(attempt_number=1, outcome=SimpleNamespace(exception=lambda: RuntimeError("x")), next_action=None)
+    assert gh_wait(rs_fb) >= 0.0
+    _log_retry(rs_ra)
+
+    std_wait = WaitStandardRateLimit()
+    rs_std = SimpleNamespace(attempt_number=1, outcome=SimpleNamespace(exception=lambda: _err(429, {"RateLimit-Reset": "7"})), next_action=None)
+    assert std_wait(rs_std) == 8.0
+    assert std_wait(rs_fb) >= 0.0
+
+    monkeypatch.setattr(clients_mod, "IS_KAGGLE", False)
+    monkeypatch.setattr(clients_mod, "IS_COLAB", False)
+    assert get_secret(("DEFINITELY_MISSING_VAR_XYZ",), "Missing") is None
+    monkeypatch.setattr(clients_mod, "GITHUB_TOKEN", None)
+    monkeypatch.setattr(clients_mod, "GLAMA_API_KEY", None)
+    monkeypatch.setattr(clients_mod, "get_secret", lambda names, label: f"resolved_{label}")
+    gh_t, gl_t = resolve_runtime_secrets()
+    assert gh_t == "resolved_GitHub token" and gl_t == "resolved_Glama API key"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/raw":
+            return httpx.Response(200, text="raw-body")
+        return httpx.Response(200, json={"ok": True})
+
+    mock_client = httpx.Client(base_url=f"{HTTPS}mock.test", transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(clients_mod, "get_http_client", lambda *a, **kw: mock_client)
+    monkeypatch.setattr(clients_mod, "GLAMA_API_KEY", "k")
+    assert gh_get("/rate_limit")["ok"] is True
+    assert gh_get_raw("/raw") == "raw-body"
+    assert glama_get("/v1/servers")["ok"] is True
+    assert pulsemcp_get("/v0beta/servers")["ok"] is True
+    assert official_mcp_get("/v0.1/servers")["ok"] is True
+
+    monkeypatch.setattr(clients_mod, "GLAMA_API_KEY", None)
+    with pytest.raises(RuntimeError, match="GLAMA_API_KEY"):
+        glama_get("/v1/servers")
+
+    monkeypatch.undo()
+    c1 = get_http_client("unit_test", f"{HTTPS}example.test", {"Accept": "application/json"})
+    assert c1 is get_http_client("unit_test", f"{HTTPS}example.test", {"Accept": "application/json"})
+    close_all_clients()
+
+    ctrl = AdaptiveRateController(max_concurrency=2, base_delay_s=0.0, max_delay_s=0.02)
+    assert run_async(async_http2_map([], f"{HTTPS}example.test", {}, lambda c, x: None, ctrl)) == []  # type: ignore[arg-type, return-value]
+
+    async def err_worker(client: httpx.AsyncClient, item: str) -> object:
+        if item == "404":
+            raise _err(404)
+        if item == "timeout":
+            raise httpx.ReadTimeout("slow")
+        raise ValueError("unexpected")
+
+    res = run_async(async_http2_map(["404", "timeout", "boom"], f"{HTTPS}example.test", {}, err_worker, ctrl, max_retries=2))
+    assert all(val is None and err is not None for _, val, err in res)
+

@@ -18,8 +18,9 @@ from .clients import (
     KAGGLE_DATASET_SLUG,
     WORK_DIR,
     close_all_clients,
+    ensure_work_dirs,
+    file_sha256,
     logger,
-    payload_sha256,
     utcnow,
 )
 from .github_ingest import minmax
@@ -273,6 +274,7 @@ def build_gold_marts(
     run_started_at: datetime | None = None,
     stage_errors: dict[str, str] | None = None,
 ) -> pl.DataFrame:
+    ensure_work_dirs()
     started = run_started_at or utcnow()
     run_id = f"run_{started.strftime('%Y%m%dT%H%M%SZ')}_{uuid.uuid4().hex[:6]}"
     runtime_name = "kaggle" if IS_KAGGLE else ("colab" if IS_COLAB else "local")
@@ -424,7 +426,9 @@ def build_gold_marts(
             total_listings=int(row["total_listings"]), total_downloads=int(row["total_downloads"]),
             total_tools=int(row["total_tools"]), total_remotes=int(row["total_remotes"]),
             sources_json=json.dumps(row["sources"]), glama_urls_json=json.dumps(row["glama_urls"]),
-            ecosystem_score=float(row["ecosystem_score"]), discovery_source=row["discovery_source"],
+            ecosystem_score=float(row["ecosystem_score"]),
+            custom_metrics_json=json.dumps({col: float(row[col]) for col in extra_metric_cols}),
+            discovery_source=row["discovery_source"],
             built_at=utcnow(),
         )
         for row in gold_df.iter_rows(named=True)
@@ -523,14 +527,15 @@ def build_gold_marts(
     artifact_manifest = {
         fname: {
             "size_mb": round((WORK_DIR / fname).stat().st_size / (1024 * 1024), 3),
-            "sha256_prefix": payload_sha256((WORK_DIR / fname).read_bytes().hex()[:4096])[:12],
+            "sha256_prefix": file_sha256(WORK_DIR / fname)[:12],
         }
         for fname in artifact_files
         if (WORK_DIR / fname).exists()
     }
 
     manifest = {
-        "schema_version": "2.0.0",
+        "schema_version": "2.1.0",
+        "package_version": "0.2.1",
         "alembic_revision": "0001_medallion",
         "run_id": run_id,
         "runtime": runtime_name,

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import polars as pl
 
-from .clients import logger, utcnow
+from .clients import configure_runtime_logging, logger, resolve_runtime_secrets, utcnow
 from .github_ingest import run_backfill_and_readmes, run_github_discovery_and_pruning
 from .gold import build_gold_marts, run_stage
 from .models import PipelineConfig, init_and_upgrade_alembic
@@ -21,6 +21,8 @@ def run_pipeline(config: PipelineConfig | None = None) -> tuple[pl.DataFrame, di
     started = utcnow()
     stage_errors: dict[str, str] = {}
 
+    configure_runtime_logging()
+    resolve_runtime_secrets()
     load_external_plugins()
     init_and_upgrade_alembic()
 

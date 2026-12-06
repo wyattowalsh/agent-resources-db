@@ -95,6 +95,10 @@ def test_full_offline_pipeline_e2e_with_plugins(tmp_path: Path, monkeypatch: pyt
     monkeypatch.setattr(gh_mod, "SEED_TOPICS", ["mcp-server"])
 
     def fake_gh_get(path: str, params: dict | None = None) -> dict:
+        if path == "/rate_limit":
+            return {"resources": {"search": {"limit": 30, "remaining": 30}, "core": {"limit": 5000, "remaining": 5000}}}
+        if path == "/search/topics":
+            return {"items": [{"name": "mcp-server", "display_name": "MCP Server", "score": 1.0, "short_description": "MCP"}], "incomplete_results": False}
         if path == "/search/repositories":
             return {"items": [sample_repo], "total_count": 1, "incomplete_results": False}
         if path.endswith("/git/trees/HEAD"):
@@ -243,7 +247,8 @@ def test_full_offline_pipeline_e2e_with_plugins(tmp_path: Path, monkeypatch: pyt
             assert (tmp_path / fname).exists(), f"Missing artifact: {fname}"
 
         manifest = json.loads((tmp_path / "gold_manifest.json").read_text())
-        assert manifest["schema_version"] == "2.0.0"
+        assert manifest["schema_version"] == "2.1.0"
+        assert manifest["package_version"] == "0.2.1"
         assert manifest["data_quality"]["passed"] is True
         assert any(s["name"] == "custom_test_dir" for s in manifest["registered_sources"])
         assert any(m["name"] == "custom_star_flag" for m in manifest["registered_metrics"])
@@ -252,6 +257,8 @@ def test_full_offline_pipeline_e2e_with_plugins(tmp_path: Path, monkeypatch: pyt
         assert conn.execute("PRAGMA journal_mode").fetchone()[0].lower() == "delete"
         assert conn.execute("SELECT COUNT(*) FROM v_top_agent_repos").fetchone()[0] == 2
         assert conn.execute("SELECT COUNT(*) FROM v_glama_attribution").fetchone()[0] >= 1
+        custom_rows = conn.execute("SELECT custom_metrics_json FROM gold_agent_repo_mart").fetchall()
+        assert any("is_mega_repo" in r[0] for r in custom_rows)
         conn.close()
     finally:
         unregister_source("custom_test_dir")

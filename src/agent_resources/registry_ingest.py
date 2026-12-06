@@ -1,4 +1,4 @@
-"""Ingests 8 external directories into Bronze + unified SilverRegistryListing (credential-free where possible)."""
+"""Ingests 8 pluggable external directories into Bronze + unified SilverRegistryListing."""
 from __future__ import annotations
 
 import json
@@ -31,65 +31,7 @@ from .clients import (
     utcnow,
 )
 from .models import BronzeFetchLog, SilverRegistryListing, engine, is_cache_fresh, parse_github_repo_url, upsert_bronze
-from .plugins import SOURCE_REGISTRY, SourceSpec
-
-# Register metadata for all 8 built-in external sources in SOURCE_REGISTRY
-for _spec in (
-    SourceSpec(
-        name="official_mcp",
-        label="Official MCP Registry",
-        group="mcp_registry",
-        is_official=True,
-        description="Unauthenticated Official Model Context Protocol server registry + reference monorepo.",
-    ),
-    SourceSpec(
-        name="glama",
-        label="Glama.ai MCP Directory",
-        group="mcp_registry",
-        requires_secret="GLAMA_API_KEY",
-        attribution_url="https://glama.ai",
-        description="Glama.ai /v1/servers MCP directory with canonical glama_url license attribution.",
-    ),
-    SourceSpec(
-        name="pulsemcp",
-        label="PulseMCP Directory",
-        group="mcp_registry",
-        description="Credential-free PulseMCP public /v0beta/servers catalog.",
-    ),
-    SourceSpec(
-        name="anthropic_official",
-        label="Anthropic Official Directories",
-        group="directory_catalog",
-        is_official=True,
-        description="Anthropic official claude-plugins-official and skills GitHub catalogs.",
-    ),
-    SourceSpec(
-        name="openai_official",
-        label="OpenAI Official Directories",
-        group="directory_catalog",
-        is_official=True,
-        description="OpenAI official plugins catalog (active) and legacy skills catalog (deprecated).",
-    ),
-    SourceSpec(
-        name="agentic_awesome_skills",
-        label="sickn33/agentic-awesome-skills",
-        group="directory_catalog",
-        description="Curated catalog of 3,288+ reusable SKILL.md agent playbooks.",
-    ),
-    SourceSpec(
-        name="skills_sh",
-        label="skills.sh Search Index",
-        group="directory_catalog",
-        description="Credential-free concurrent HTTP/2 sweep of skills.sh /api/search.",
-    ),
-    SourceSpec(
-        name="mcpso",
-        label="mcp.so Directory",
-        group="directory_catalog",
-        description="Tier-2 curl_cffi Chrome TLS sitemap discovery (with optional Tier-3 Camoufox fallback).",
-    ),
-):
-    SOURCE_REGISTRY[_spec.name] = (_spec, lambda **_kw: None)
+from .plugins import SourceSpec, register_source
 
 _SITEMAP_LOC_RE = re.compile(r"<loc>\s*([^<\s]+)\s*</loc>", re.IGNORECASE)
 
@@ -117,8 +59,10 @@ def _extract_meta(meta: dict) -> dict:
 
 
 def _upsert_mcp_item(session: Session, source: str, endpoint: str, item: dict, is_official_reg: bool = False) -> None:
-    srv = item.get("server") if isinstance(item.get("server"), dict) else item
-    meta = item.get("_meta") if isinstance(item.get("_meta"), dict) else {}
+    raw_srv = item.get("server")
+    srv: dict = raw_srv if isinstance(raw_srv, dict) else item
+    raw_meta = item.get("_meta")
+    meta: dict = raw_meta if isinstance(raw_meta, dict) else {}
     flat = _extract_meta(meta)
     name = str(srv.get("name") or "")
     version = str(srv.get("version") or "")
@@ -169,123 +113,6 @@ def _should_sync_cursor(session: Session, ckey: str, ttl_hours: float, reset_cur
     if not is_cache_fresh(session, ckey, ttl_hours=ttl_hours):
         return True, ""
     return False, ""
-
-
-def run_mcp_registries(
-    official_max_pages: int | None = 50,
-    glama_max_pages: int | None = 50,
-    pulsemcp_max_pages: int | None = 50,
-    ttl_hours: float = 24.0,
-    reset_cursors: bool = False,
-) -> None:
-    with Session(engine) as session:
-        # 1) Official MCP Registry (unauthenticated)
-        ckey = "official_mcp:v0.1/servers:cursor"
-        should_run, cursor = _should_sync_cursor(session, ckey, ttl_hours, reset_cursors)
-        if should_run:
-            pages = 0
-            pbar = tqdm(total=official_max_pages, desc="Official MCP Registry", unit="page")
-            try:
-                while official_max_pages is None or pages < official_max_pages:
-                    params = {"limit": 100}
-                    if cursor:
-                        params["cursor"] = cursor
-                    data = official_mcp_get("/v0.1/servers", params=params)
-                    items = data.get("servers") or []
-                    for it in items:
-                        _upsert_mcp_item(session, "official_mcp", "/v0.1/servers", it, is_official_reg=True)
-                    next_cur = str((data.get("metadata") or {}).get("nextCursor") or "")
-                    has_next = bool(next_cur) and len(items) > 0
-                    session.merge(BronzeFetchLog(cache_key=ckey, source="official_mcp", endpoint="/v0.1/servers", item_count=len(items), incomplete_results=has_next, next_cursor=next_cur))
-                    session.commit()
-                    pages += 1
-                    pbar.update(1)
-                    if not has_next:
-                        break
-                    cursor = next_cur
-                    time.sleep(0.10)
-            finally:
-                pbar.close()
-
-        # 2) Glama.ai (uses GLAMA_API_KEY)
-        if GLAMA_API_KEY:
-            ckey = "glama:v1/servers:cursor"
-            should_run, cursor = _should_sync_cursor(session, ckey, ttl_hours, reset_cursors)
-            if should_run:
-                pages = 0
-                pbar = tqdm(total=glama_max_pages, desc="Glama.ai /v1/servers", unit="page")
-                try:
-                    while glama_max_pages is None or pages < glama_max_pages:
-                        params = {"first": 100}
-                        if cursor:
-                            params["after"] = cursor
-                        data = glama_get("/v1/servers", params=params)
-                        items = data.get("servers") or []
-                        pinfo = data.get("pageInfo") or {}
-                        for srv in items:
-                            ext_id = str(srv.get("id") or f"{srv.get('namespace', '')}/{srv.get('slug', '')}")
-                            upsert_bronze(session, "glama", ext_id, "/v1/servers", srv)
-                            repo_obj = srv.get("repository") or {}
-                            repo_url = repo_obj.get("url", "") if isinstance(repo_obj, dict) else ""
-                            gh_full, subpath = parse_github_repo_url(repo_url)
-                            raw_attrs = srv.get("attributes") or []
-                            norm_attrs = [str(a) if not isinstance(a, dict) else str(a.get("name") or a.get("id") or a) for a in raw_attrs]
-                            tools = srv.get("tools") or []
-                            ns = str(srv.get("namespace") or "")
-                            sl = str(srv.get("slug") or "")
-                            glama_url = str(srv.get("url") or (f"https://glama.ai/mcp/servers/{ns}/{sl}" if ns and sl else ""))
-                            session.merge(
-                                SilverRegistryListing(
-                                    source="glama", external_id=ext_id, listing_type="mcp_server",
-                                    name=str(srv.get("name") or ""), title=str(srv.get("name") or ""),
-                                    description=str(srv.get("description") or "")[:1000],
-                                    canonical_url=glama_url, repo_url=str(repo_url or ""),
-                                    github_full_name_lower=gh_full, repo_subpath=subpath,
-                                    tools_count=len(tools) if isinstance(tools, list) else 0,
-                                    is_official=any("official" in a.lower() for a in norm_attrs),
-                                    attributes_json=json.dumps(norm_attrs), updated_at=utcnow(),
-                                )
-                            )
-                        has_next = bool(pinfo.get("hasNextPage", False))
-                        next_cur = str(pinfo.get("endCursor") or "") if has_next else ""
-                        session.merge(BronzeFetchLog(cache_key=ckey, source="glama", endpoint="/v1/servers", item_count=len(items), incomplete_results=has_next, next_cursor=next_cur))
-                        session.commit()
-                        pages += 1
-                        pbar.update(1)
-                        if not has_next or not next_cur:
-                            break
-                        cursor = next_cur
-                        time.sleep(0.05)
-                finally:
-                    pbar.close()
-        else:
-            logger.warning("Skipping Glama.ai (GLAMA_API_KEY not set).")
-
-        # 3) PulseMCP (100% credential-free public /v0beta/servers endpoint)
-        ckey = "pulsemcp:v0beta/servers:cursor"
-        should_run, cursor = _should_sync_cursor(session, ckey, ttl_hours, reset_cursors)
-        if should_run:
-            pages = 0
-            pbar = tqdm(total=pulsemcp_max_pages, desc="PulseMCP /v0beta (public)", unit="page")
-            try:
-                while pulsemcp_max_pages is None or pages < pulsemcp_max_pages:
-                    offset = int(cursor) if cursor.isdigit() else 0
-                    data = pulsemcp_get("/v0beta/servers", params={"count_per_page": 100, "offset": offset})
-                    items = data.get("servers") or []
-                    for it in items:
-                        _upsert_mcp_item(session, "pulsemcp", "/v0beta/servers", it, is_official_reg=False)
-                    has_next = bool(data.get("next")) and len(items) > 0
-                    next_cur = str(offset + len(items)) if has_next else ""
-                    session.merge(BronzeFetchLog(cache_key=ckey, source="pulsemcp", endpoint="/v0beta/servers", item_count=len(items), incomplete_results=has_next, next_cursor=next_cur))
-                    session.commit()
-                    pages += 1
-                    pbar.update(1)
-                    if not has_next or not items:
-                        break
-                    cursor = next_cur
-                    time.sleep(0.15)
-            finally:
-                pbar.close()
 
 
 def _gh_fetch_json_file(owner_repo: str, path: str) -> dict | list | None:
@@ -399,44 +226,249 @@ def _ingest_github_catalog(
 
     session.merge(BronzeFetchLog(cache_key=ckey, source=source_name, endpoint=f"github:{owner_repo}", item_count=added))
     session.commit()
-    time.sleep(0.25)
+    time.sleep(0.05)
     return added
 
 
-def run_directories_and_skills(
-    mcpso_max_urls: int = 2000,
+# ==============================================================================
+# REGISTERED BUILT-IN SOURCE PLUGINS (8 EXTERNAL DIRECTORIES)
+# ==============================================================================
+@register_source(
+    SourceSpec(
+        name="official_mcp",
+        label="Official MCP Registry",
+        group="mcp_registry",
+        is_official=True,
+        description="Unauthenticated Official Model Context Protocol server registry + reference monorepo.",
+    )
+)
+def sync_official_mcp(
+    *,
+    max_pages: int | None = 50,
     ttl_hours: float = 24.0,
-    force_refetch: bool = False,
-) -> None:
+    reset_cursors: bool = False,
+    **_kw: object,
+) -> int:
+    total = 0
     with Session(engine) as session:
-        # 4) Anthropic Official
+        ckey = "official_mcp:v0.1/servers:cursor"
+        should_run, cursor = _should_sync_cursor(session, ckey, ttl_hours, reset_cursors)
+        if should_run:
+            pages = 0
+            pbar = tqdm(total=max_pages, desc="Official MCP Registry", unit="page")
+            try:
+                while max_pages is None or pages < max_pages:
+                    params: dict[str, object] = {"limit": 100}
+                    if cursor:
+                        params["cursor"] = cursor
+                    data = official_mcp_get("/v0.1/servers", params=params)
+                    items = data.get("servers") or []
+                    for it in items:
+                        _upsert_mcp_item(session, "official_mcp", "/v0.1/servers", it, is_official_reg=True)
+                    total += len(items)
+                    next_cur = str((data.get("metadata") or {}).get("nextCursor") or "")
+                    has_next = bool(next_cur) and len(items) > 0
+                    session.merge(BronzeFetchLog(cache_key=ckey, source="official_mcp", endpoint="/v0.1/servers", item_count=len(items), incomplete_results=has_next, next_cursor=next_cur))
+                    session.commit()
+                    pages += 1
+                    pbar.update(1)
+                    if not has_next:
+                        break
+                    cursor = next_cur
+                    time.sleep(0.10)
+            finally:
+                pbar.close()
+        total += _ingest_github_catalog(
+            session, "official_mcp", "modelcontextprotocol/servers",
+            [], "mcp_server", True, False, ttl_hours, reset_cursors,
+        )
+    return total
+
+
+@register_source(
+    SourceSpec(
+        name="glama",
+        label="Glama.ai MCP Directory",
+        group="mcp_registry",
+        requires_secret="GLAMA_API_KEY",
+        attribution_url="https://glama.ai",
+        description="Glama.ai /v1/servers MCP directory with canonical glama_url license attribution.",
+    )
+)
+def sync_glama(
+    *,
+    max_pages: int | None = 50,
+    ttl_hours: float = 24.0,
+    reset_cursors: bool = False,
+    **_kw: object,
+) -> int:
+    if not GLAMA_API_KEY:
+        logger.warning("Skipping Glama.ai (GLAMA_API_KEY not set).")
+        return 0
+    total = 0
+    with Session(engine) as session:
+        ckey = "glama:v1/servers:cursor"
+        should_run, cursor = _should_sync_cursor(session, ckey, ttl_hours, reset_cursors)
+        if should_run:
+            pages = 0
+            pbar = tqdm(total=max_pages, desc="Glama.ai /v1/servers", unit="page")
+            try:
+                while max_pages is None or pages < max_pages:
+                    params: dict[str, object] = {"first": 100}
+                    if cursor:
+                        params["after"] = cursor
+                    data = glama_get("/v1/servers", params=params)
+                    items = data.get("servers") or []
+                    pinfo = data.get("pageInfo") or {}
+                    for srv in items:
+                        ext_id = str(srv.get("id") or f"{srv.get('namespace', '')}/{srv.get('slug', '')}")
+                        upsert_bronze(session, "glama", ext_id, "/v1/servers", srv)
+                        repo_obj = srv.get("repository") or {}
+                        repo_url = repo_obj.get("url", "") if isinstance(repo_obj, dict) else ""
+                        gh_full, subpath = parse_github_repo_url(repo_url)
+                        raw_attrs = srv.get("attributes") or []
+                        norm_attrs = [str(a) if not isinstance(a, dict) else str(a.get("name") or a.get("id") or a) for a in raw_attrs]
+                        tools = srv.get("tools") or []
+                        ns = str(srv.get("namespace") or "")
+                        sl = str(srv.get("slug") or "")
+                        glama_url = str(srv.get("url") or (f"https://glama.ai/mcp/servers/{ns}/{sl}" if ns and sl else ""))
+                        session.merge(
+                            SilverRegistryListing(
+                                source="glama", external_id=ext_id, listing_type="mcp_server",
+                                name=str(srv.get("name") or ""), title=str(srv.get("name") or ""),
+                                description=str(srv.get("description") or "")[:1000],
+                                canonical_url=glama_url, repo_url=str(repo_url or ""),
+                                github_full_name_lower=gh_full, repo_subpath=subpath,
+                                tools_count=len(tools) if isinstance(tools, list) else 0,
+                                is_official=any("official" in a.lower() for a in norm_attrs),
+                                attributes_json=json.dumps(norm_attrs), updated_at=utcnow(),
+                            )
+                        )
+                    total += len(items)
+                    has_next = bool(pinfo.get("hasNextPage", False))
+                    next_cur = str(pinfo.get("endCursor") or "") if has_next else ""
+                    session.merge(BronzeFetchLog(cache_key=ckey, source="glama", endpoint="/v1/servers", item_count=len(items), incomplete_results=has_next, next_cursor=next_cur))
+                    session.commit()
+                    pages += 1
+                    pbar.update(1)
+                    if not has_next or not next_cur:
+                        break
+                    cursor = next_cur
+                    time.sleep(0.05)
+            finally:
+                pbar.close()
+    return total
+
+
+@register_source(
+    SourceSpec(
+        name="pulsemcp",
+        label="PulseMCP Directory",
+        group="mcp_registry",
+        description="Credential-free PulseMCP public /v0beta/servers catalog.",
+    )
+)
+def sync_pulsemcp(
+    *,
+    max_pages: int | None = 50,
+    ttl_hours: float = 24.0,
+    reset_cursors: bool = False,
+    **_kw: object,
+) -> int:
+    total = 0
+    with Session(engine) as session:
+        ckey = "pulsemcp:v0beta/servers:cursor"
+        should_run, cursor = _should_sync_cursor(session, ckey, ttl_hours, reset_cursors)
+        if should_run:
+            pages = 0
+            pbar = tqdm(total=max_pages, desc="PulseMCP /v0beta (public)", unit="page")
+            try:
+                while max_pages is None or pages < max_pages:
+                    offset = int(cursor) if cursor.isdigit() else 0
+                    data = pulsemcp_get("/v0beta/servers", params={"count_per_page": 100, "offset": offset})
+                    items = data.get("servers") or []
+                    for it in items:
+                        _upsert_mcp_item(session, "pulsemcp", "/v0beta/servers", it, is_official_reg=False)
+                    total += len(items)
+                    has_next = bool(data.get("next")) and len(items) > 0
+                    next_cur = str(offset + len(items)) if has_next else ""
+                    session.merge(BronzeFetchLog(cache_key=ckey, source="pulsemcp", endpoint="/v0beta/servers", item_count=len(items), incomplete_results=has_next, next_cursor=next_cur))
+                    session.commit()
+                    pages += 1
+                    pbar.update(1)
+                    if not has_next or not items:
+                        break
+                    cursor = next_cur
+                    time.sleep(0.15)
+            finally:
+                pbar.close()
+    return total
+
+
+@register_source(
+    SourceSpec(
+        name="anthropic_official",
+        label="Anthropic Official Directories",
+        group="directory_catalog",
+        is_official=True,
+        description="Anthropic official claude-plugins-official and skills GitHub catalogs.",
+    )
+)
+def sync_anthropic_official(*, ttl_hours: float = 24.0, force_refetch: bool = False, **_kw: object) -> int:
+    with Session(engine) as session:
         a1 = _ingest_github_catalog(session, "anthropic_official", "anthropics/claude-plugins-official", [".claude-plugin/marketplace.json"], "plugin", True, False, ttl_hours, force_refetch)
         a2 = _ingest_github_catalog(session, "anthropic_official", "anthropics/skills", [".claude-plugin/marketplace.json"], "skill", True, False, ttl_hours, force_refetch)
+        return a1 + a2
 
-        # 5) OpenAI Official (active openai/plugins + deprecated openai/skills)
+
+@register_source(
+    SourceSpec(
+        name="openai_official",
+        label="OpenAI Official Directories",
+        group="directory_catalog",
+        is_official=True,
+        description="OpenAI official plugins catalog (active) and legacy skills catalog (deprecated).",
+    )
+)
+def sync_openai_official(*, ttl_hours: float = 24.0, force_refetch: bool = False, **_kw: object) -> int:
+    with Session(engine) as session:
         o1 = _ingest_github_catalog(session, "openai_official", "openai/plugins", [".agents/plugins/marketplace.json", ".agents/plugins/api_marketplace.json"], "plugin", True, False, ttl_hours, force_refetch)
         o2 = _ingest_github_catalog(session, "openai_official", "openai/skills", [], "skill", True, True, ttl_hours, force_refetch)
+        return o1 + o2
 
-        # 5b) Official MCP Reference Servers Monorepo
-        m_ref = _ingest_github_catalog(
-            session, "official_mcp", "modelcontextprotocol/servers",
-            [], "mcp_server", True, False, ttl_hours, force_refetch,
-        )
 
-        # 6) sickn33/agentic-awesome-skills (3,288+ reusable SKILL.md playbooks)
-        aas = _ingest_github_catalog(
+@register_source(
+    SourceSpec(
+        name="agentic_awesome_skills",
+        label="sickn33/agentic-awesome-skills",
+        group="directory_catalog",
+        description="Curated catalog of 3,288+ reusable SKILL.md agent playbooks.",
+    )
+)
+def sync_agentic_awesome_skills(*, ttl_hours: float = 24.0, force_refetch: bool = False, **_kw: object) -> int:
+    with Session(engine) as session:
+        return _ingest_github_catalog(
             session, "agentic_awesome_skills", "sickn33/agentic-awesome-skills",
             ["skills_index.json", "catalog.json", ".claude-plugin/marketplace.json"],
             "skill", False, False, ttl_hours, force_refetch,
         )
-        logger.info(f"GitHub catalogs -> Anthropic={a1+a2} | OpenAI={o1+o2} | MCP-Ref={m_ref} | sickn33={aas}")
 
-        # 7) skills.sh (100% credential-free /api/search concurrent HTTP/2 sweep)
+
+@register_source(
+    SourceSpec(
+        name="skills_sh",
+        label="skills.sh Search Index",
+        group="directory_catalog",
+        description="Credential-free concurrent HTTP/2 sweep of skills.sh /api/search.",
+    )
+)
+def sync_skills_sh(*, ttl_hours: float = 24.0, force_refetch: bool = False, **_kw: object) -> int:
+    skills_added = 0
+    with Session(engine) as session:
         pending_queries = [
             q for q in SKILLS_SH_SEED_QUERIES
             if force_refetch or not is_cache_fresh(session, f"skills_sh:search:{q}", ttl_hours=ttl_hours)
         ]
-        skills_added = 0
         if pending_queries:
             skills_ctrl = AdaptiveRateController(max_concurrency=6, base_delay_s=0.08)
 
@@ -476,9 +508,21 @@ def run_directories_and_skills(
                     skills_added += 1
                 session.merge(BronzeFetchLog(cache_key=f"skills_sh:search:{q}", source="skills_sh", endpoint="/api/search", item_count=len(batch)))
             session.commit()
-        logger.info(f"skills.sh /api/search -> +{skills_added} skill listings")
+    logger.info(f"skills.sh /api/search -> +{skills_added} skill listings")
+    return skills_added
 
-        # 8) mcp.so Discovery (Tier-2 curl_cffi TLS impersonation -> optional Tier-3 Crawlee+Camoufox)
+
+@register_source(
+    SourceSpec(
+        name="mcpso",
+        label="mcp.so Directory",
+        group="directory_catalog",
+        description="Tier-2 curl_cffi Chrome TLS sitemap discovery (with optional Tier-3 Camoufox fallback).",
+    )
+)
+def sync_mcpso(*, mcpso_max_urls: int = 2000, ttl_hours: float = 24.0, force_refetch: bool = False, **_kw: object) -> int:
+    added = 0
+    with Session(engine) as session:
         mcpso_ckey = "mcpso:sitemap"
         if force_refetch or not is_cache_fresh(session, mcpso_ckey, ttl_hours=ttl_hours):
             try:
@@ -490,7 +534,6 @@ def run_directories_and_skills(
                         sub_locs = _SITEMAP_LOC_RE.findall(stealth_get_text(sub_url))
                         server_urls.extend(u for u in sub_locs if "/servers/" in u or "/server/" in u)
 
-                # Optional Tier-3 fallback if Cloudflare blocked sitemap XML
                 if not server_urls and ENABLE_CAMOUFOX_FALLBACK:
                     pages = stealth_browser_fetch(["https://mcp.so/servers"])
                     html = pages.get("https://mcp.so/servers", "")
@@ -502,11 +545,39 @@ def run_directories_and_skills(
                     gh_full = f"{parts[2].lower()}/{parts[1].lower()}" if len(parts) >= 3 and parts[0] == "server" else ""
                     upsert_bronze(session, "mcpso", slug, "https://mcp.so/sitemap.xml", {"url": surl, "slug": slug})
                     session.merge(SilverRegistryListing(source="mcpso", external_id=slug, listing_type="mcp_server", name=slug, title=slug, canonical_url=surl, repo_url=f"https://github.com/{gh_full}" if gh_full else "", github_full_name_lower=gh_full, updated_at=utcnow()))
-                session.merge(BronzeFetchLog(cache_key=mcpso_ckey, source="mcpso", endpoint="/sitemap.xml", item_count=min(len(server_urls), mcpso_max_urls)))
+                    added += 1
+                session.merge(BronzeFetchLog(cache_key=mcpso_ckey, source="mcpso", endpoint="/sitemap.xml", item_count=added))
                 session.commit()
             except Exception as e:
                 logger.warning(f"mcp.so discovery skipped ({type(e).__name__}: {e})")
+    return added
 
+
+def run_mcp_registries(
+    official_max_pages: int | None = 50,
+    glama_max_pages: int | None = 50,
+    pulsemcp_max_pages: int | None = 50,
+    ttl_hours: float = 24.0,
+    reset_cursors: bool = False,
+) -> None:
+    sync_official_mcp(max_pages=official_max_pages, ttl_hours=ttl_hours, reset_cursors=reset_cursors)
+    sync_glama(max_pages=glama_max_pages, ttl_hours=ttl_hours, reset_cursors=reset_cursors)
+    sync_pulsemcp(max_pages=pulsemcp_max_pages, ttl_hours=ttl_hours, reset_cursors=reset_cursors)
+
+
+def run_directories_and_skills(
+    mcpso_max_urls: int = 2000,
+    ttl_hours: float = 24.0,
+    force_refetch: bool = False,
+) -> None:
+    a = sync_anthropic_official(ttl_hours=ttl_hours, force_refetch=force_refetch)
+    o = sync_openai_official(ttl_hours=ttl_hours, force_refetch=force_refetch)
+    aas = sync_agentic_awesome_skills(ttl_hours=ttl_hours, force_refetch=force_refetch)
+    logger.info(f"GitHub catalogs -> Anthropic={a} | OpenAI={o} | sickn33={aas}")
+    sync_skills_sh(ttl_hours=ttl_hours, force_refetch=force_refetch)
+    sync_mcpso(mcpso_max_urls=mcpso_max_urls, ttl_hours=ttl_hours, force_refetch=force_refetch)
+
+    with Session(engine) as session:
         reg_all = [r.model_dump() for r in session.exec(select(SilverRegistryListing)).all()]
         counts_df = (
             pl.DataFrame(reg_all).group_by(["source", "listing_type"]).len().sort("len", descending=True)

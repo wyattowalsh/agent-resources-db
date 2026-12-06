@@ -14,7 +14,16 @@ from sqlmodel import Field, Session, SQLModel, create_engine, select
 
 from alembic import command
 
-from .clients import ALEMBIC_DIR, DB_PATH, ensure_utc, logger, payload_sha256, seed_kaggle_input_db, utcnow
+from .clients import (
+    ALEMBIC_DIR,
+    DB_PATH,
+    ensure_utc,
+    ensure_work_dirs,
+    logger,
+    payload_sha256,
+    seed_kaggle_input_db,
+    utcnow,
+)
 
 DB_URL = f"sqlite:///{DB_PATH}"
 engine = create_engine(DB_URL, echo=False)
@@ -252,17 +261,20 @@ class GoldAgentRepoMart(SQLModel, table=True):
     total_remotes: int = Field(default=0, description="Aggregated remote MCP endpoints declared across directory listings")
     sources_json: str = Field(default="[]", description="JSON array of external directory slugs where this repository appears")
     glama_urls_json: str = Field(default="[]", description="JSON array of canonical Glama listing URLs for API license attribution")
-    ecosystem_score: float = Field(default=0.0, index=True, description="7-factor composite ranking score in [0, 1]")
+    ecosystem_score: float = Field(default=0.0, index=True, description="Composite ranking score in [0, 1] computed from registered Gold metrics")
+    custom_metrics_json: str = Field(default="{}", description="JSON object storing extra custom plugin metric output_column values")
     discovery_source: str = Field(default="", description="Origin: github_topic or registry_backfill")
     built_at: datetime = Field(default_factory=utcnow, description="UTC timestamp when this Gold mart snapshot was materialized")
 
 
 def init_and_upgrade_alembic() -> AlembicConfig:
+    ensure_work_dirs()
     seed_kaggle_input_db()
+    db_url = f"sqlite:///{DB_PATH}"
     versions_dir = ALEMBIC_DIR / "versions"
     versions_dir.mkdir(parents=True, exist_ok=True)
     ini_path = ALEMBIC_DIR / "alembic.ini"
-    ini_path.write_text(f"[alembic]\nscript_location = {ALEMBIC_DIR}\nsqlalchemy.url = {DB_URL}\n", encoding="utf-8")
+    ini_path.write_text(f"[alembic]\nscript_location = {ALEMBIC_DIR}\nsqlalchemy.url = {db_url}\n", encoding="utf-8")
 
     (ALEMBIC_DIR / "script.py.mako").write_text(
         '"""${message}\n\nRevision ID: ${up_revision}\nRevises: ${down_revision | comma,n}\n"""\n'
@@ -293,7 +305,7 @@ def init_and_upgrade_alembic() -> AlembicConfig:
 
     cfg = AlembicConfig(str(ini_path))
     cfg.set_main_option("script_location", str(ALEMBIC_DIR))
-    cfg.set_main_option("sqlalchemy.url", DB_URL)
+    cfg.set_main_option("sqlalchemy.url", db_url)
 
     baseline_rev = "0001_medallion"
     if not list(versions_dir.glob(f"{baseline_rev}_*.py")):

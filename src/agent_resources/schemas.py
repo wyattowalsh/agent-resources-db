@@ -23,12 +23,12 @@ class GoldAgentRepoMartSchema(pa.DataFrameModel):
     has_license: bool = pa.Field(description="True if repository has a recognized SPDX license")
     has_readme: bool = pa.Field(description="True if README markdown is cached in SilverRepoReadme")
     readme_chars: int = pa.Field(ge=0, description="True character length of the repository README")
-    registry_source_count: int = pa.Field(ge=0, le=8, description="Number of distinct external directories listing this repo")
+    registry_source_count: int = pa.Field(ge=0, description="Number of distinct external directories listing this repo (unbounded for custom plugins)")
     has_official_listing: bool = pa.Field(description="True if listed in any official Anthropic/OpenAI/MCP/curated catalog")
     total_downloads: int = pa.Field(ge=0, description="Sum of package downloads / skill installs across registries")
     ecosystem_score: float = pa.Field(ge=0.0, le=1.0, description="7-factor composite ranking score in [0, 1]")
 
-    class Config:
+    class Config:  # ty: ignore[incompatible-attribute-override]
         coerce = True
         strict = False  # Allow additional enriched columns (per-source booleans, lists, URLs)
 
@@ -42,7 +42,7 @@ class SilverTopicSchema(pa.DataFrameModel):
     signal_score: float = pa.Field(ge=0.0, le=1.0, description="Normalized co-occurrence signal score in [0, 1]")
     status: str = pa.Field(isin=["candidate", "keep", "review", "pruned"], description="4-stage pruning governance status")
 
-    class Config:
+    class Config:  # ty: ignore[incompatible-attribute-override]
         coerce = True
         strict = False
 

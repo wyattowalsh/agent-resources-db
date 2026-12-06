@@ -8,11 +8,13 @@ import json
 import os
 import random
 import shutil
+import sqlite3
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from pathlib import Path
-from typing import TypeVar
+from typing import Any, TypeVar
 
 import httpx
 import polars as pl
@@ -28,12 +30,13 @@ IS_COLAB = "COLAB_RELEASE_TAG" in os.environ
 USE_GOOGLE_DRIVE = False
 ENABLE_CAMOUFOX_FALLBACK = False
 KAGGLE_DATASET_SLUG = "wyattowalsh/agent-resources-db"
+KAGGLE_INPUT_ROOT = Path("/kaggle/input")
 
 if IS_KAGGLE:
     WORK_DIR = Path("/kaggle/working")
     ALEMBIC_DIR = Path("/tmp/agent_resources_alembic")
-elif IS_COLAB and USE_GOOGLE_DRIVE:
-    from google.colab import drive
+elif IS_COLAB and USE_GOOGLE_DRIVE:  # pragma: no cover
+    from google.colab import drive  # ty: ignore[import-not-found]
     drive.mount("/content/drive")
     WORK_DIR = Path("/content/drive/MyDrive/agent-resources")
     ALEMBIC_DIR = WORK_DIR / ".alembic"
@@ -41,42 +44,64 @@ else:
     WORK_DIR = Path("./agent-resources-out")
     ALEMBIC_DIR = WORK_DIR / ".alembic"
 
-WORK_DIR.mkdir(parents=True, exist_ok=True)
-ALEMBIC_DIR.mkdir(parents=True, exist_ok=True)
 DB_PATH = WORK_DIR / "agent_resources_medallion.db"
 
 
+def ensure_work_dirs() -> None:
+    """Create working and Alembic directories lazily (avoids import-time filesystem side effects)."""
+    WORK_DIR.mkdir(parents=True, exist_ok=True)
+    ALEMBIC_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def _sqlite_quick_check(path: Path) -> bool:
+    """Return True only if ``path`` is a valid, uncorrupted SQLite database."""
+    try:
+        with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as conn:
+            row = conn.execute("PRAGMA quick_check;").fetchone()
+            return bool(row and str(row[0]).lower() == "ok")
+    except Exception:
+        return False
+
+
 def seed_kaggle_input_db(dataset_slug: str = KAGGLE_DATASET_SLUG) -> Path | None:
-    """Seed working SQLite DB from mounted Kaggle Dataset input (or kagglehub fallback) for incremental runs."""
+    """Seed working SQLite DB from mounted Kaggle Dataset input (or kagglehub fallback) with integrity verification."""
+    ensure_work_dirs()
     if DB_PATH.exists():
-        return DB_PATH
+        if _sqlite_quick_check(DB_PATH):
+            return DB_PATH
+        logger.warning(f"Existing DB {DB_PATH} failed PRAGMA quick_check; removing and starting clean.")
+        DB_PATH.unlink(missing_ok=True)
     if IS_KAGGLE:
-        for prev_db in Path("/kaggle/input").glob("*/agent_resources_medallion.db"):
+        for prev_db in KAGGLE_INPUT_ROOT.glob("*/agent_resources_medallion.db"):
+            if not _sqlite_quick_check(prev_db):
+                logger.warning(f"Skipping corrupted Kaggle input DB: {prev_db}")
+                continue
             shutil.copy2(prev_db, DB_PATH)
-            logger.success(f"Seeded incremental DB from mounted Kaggle input: {prev_db}")
+            logger.success(f"Seeded verified incremental DB from mounted Kaggle input: {prev_db}")
             return DB_PATH
         try:
-            import kagglehub
+            import kagglehub  # ty: ignore[import-not-found]
             downloaded = Path(kagglehub.dataset_download(dataset_slug, path="agent_resources_medallion.db"))
-            if downloaded.exists():
+            if downloaded.exists() and _sqlite_quick_check(downloaded):
                 shutil.copy2(downloaded, DB_PATH)
-                logger.success(f"Seeded incremental DB via kagglehub ({dataset_slug})")
+                logger.success(f"Seeded verified incremental DB via kagglehub ({dataset_slug})")
                 return DB_PATH
         except Exception as e:
             logger.info(f"Cold start: no prior Kaggle dataset DB found ({type(e).__name__}); initializing fresh DB.")
     return None
 
 
-pl.Config.set_tbl_rows(40)
-pl.Config.set_fmt_str_lengths(90)
-
-logger.remove()
-logger.add(
-    lambda msg: tqdm.write(msg, end=""),
-    level="INFO",
-    colorize=True,
-    format="<green>{time:HH:mm:ss}</green> | <level>{level: <7}</level> | {message}",
-)
+def configure_runtime_logging() -> None:
+    """Configure Polars table formatting and Loguru tqdm-safe output lazily."""
+    pl.Config.set_tbl_rows(40)
+    pl.Config.set_fmt_str_lengths(90)
+    logger.remove()
+    logger.add(
+        lambda msg: tqdm.write(msg, end=""),
+        level="INFO",
+        colorize=True,
+        format="<green>{time:HH:mm:ss}</green> | <level>{level: <7}</level> | {message}",
+    )
 
 
 def utcnow() -> datetime:
@@ -94,10 +119,16 @@ def payload_sha256(obj: object) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
+def file_sha256(path: Path) -> str:
+    """Compute a full-file streaming SHA-256 hex digest."""
+    with path.open("rb") as fh:
+        return hashlib.file_digest(fh, "sha256").hexdigest()
+
+
 def get_secret(secret_names: tuple[str, ...], label: str) -> str | None:
-    if IS_KAGGLE:
+    if IS_KAGGLE:  # pragma: no cover
         try:
-            from kaggle_secrets import UserSecretsClient
+            from kaggle_secrets import UserSecretsClient  # ty: ignore[import-not-found]
             ksc = UserSecretsClient()
             for name in secret_names:
                 try:
@@ -110,9 +141,9 @@ def get_secret(secret_names: tuple[str, ...], label: str) -> str | None:
         except ImportError:
             pass
 
-    if IS_COLAB:
+    if IS_COLAB:  # pragma: no cover
         try:
-            from google.colab import userdata
+            from google.colab import userdata  # ty: ignore[import-not-found]
             for name in secret_names:
                 try:
                     val = userdata.get(name)
@@ -136,15 +167,41 @@ def get_secret(secret_names: tuple[str, ...], label: str) -> str | None:
     return None
 
 
-GITHUB_TOKEN = get_secret(("GITHUB_TOKEN", "GH_TOKEN", "GITHUB_PAT"), "GitHub token")
-GLAMA_API_KEY = get_secret(("GLAMA_API_KEY", "GLAMA_TOKEN", "GLAMA_KEY"), "Glama API key")
+# Pure env-var lookup at import (zero network/secret-client side effects); call resolve_runtime_secrets() in pipeline
+GITHUB_TOKEN: str | None = (os.getenv("GITHUB_TOKEN") or os.getenv("GH_TOKEN") or os.getenv("GITHUB_PAT") or "").strip() or None
+GLAMA_API_KEY: str | None = (os.getenv("GLAMA_API_KEY") or os.getenv("GLAMA_TOKEN") or os.getenv("GLAMA_KEY") or "").strip() or None
 
 
-def _parse_reset_delay(raw_val: str | float | int, min_s: float = 2.0, max_s: float = 300.0) -> float | None:
-    """Parse either relative seconds (e.g. '12') or Unix epoch timestamp (e.g. '1796535000') safely."""
+def resolve_runtime_secrets() -> tuple[str | None, str | None]:
+    """Resolve Kaggle/Colab/env secrets on demand and refresh HTTP headers."""
+    global GITHUB_TOKEN, GLAMA_API_KEY
+    if not GITHUB_TOKEN:
+        GITHUB_TOKEN = get_secret(("GITHUB_TOKEN", "GH_TOKEN", "GITHUB_PAT"), "GitHub token")
+    if not GLAMA_API_KEY:
+        GLAMA_API_KEY = get_secret(("GLAMA_API_KEY", "GLAMA_TOKEN", "GLAMA_KEY"), "Glama API key")
+    if GITHUB_TOKEN:
+        GH_HEADERS["Authorization"] = f"Bearer {GITHUB_TOKEN}"
+    if GLAMA_API_KEY:
+        GLAMA_HEADERS["Authorization"] = f"Bearer {GLAMA_API_KEY}"
+    return GITHUB_TOKEN, GLAMA_API_KEY
+
+
+def _parse_reset_delay(raw_val: str | float | int | None, min_s: float = 2.0, max_s: float = 300.0) -> float | None:
+    """Parse relative seconds, Unix epoch timestamp, or RFC-7231 HTTP-date safely."""
+    if raw_val is None:
+        return None
     try:
         val = float(raw_val)
     except (TypeError, ValueError):
+        if isinstance(raw_val, str) and raw_val.strip():
+            try:
+                dt = parsedate_to_datetime(raw_val.strip())
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=UTC)
+                wait_s = dt.timestamp() - time.time()
+                return min(max(wait_s + 1.0, min_s), max_s)
+            except (TypeError, ValueError, OverflowError):
+                return None
         return None
     if val != val:  # NaN check
         return None
@@ -170,7 +227,7 @@ def _is_gh_retryable(exc: BaseException) -> bool:
 
 class WaitGitHubRateLimit(wait_base):
     def __init__(self) -> None:
-        self._fallback = wait_exponential_jitter(initial=2, max=60)
+        self._fallback = wait_exponential_jitter(multiplier=2, max=60)
 
     def __call__(self, retry_state) -> float:
         exc = retry_state.outcome.exception() if retry_state.outcome else None
@@ -199,7 +256,7 @@ def _is_registry_retryable(exc: BaseException) -> bool:
 
 class WaitStandardRateLimit(wait_base):
     def __init__(self) -> None:
-        self._fallback = wait_exponential_jitter(initial=1, max=30)
+        self._fallback = wait_exponential_jitter(multiplier=1, max=30)
 
     def __call__(self, retry_state) -> float:
         exc = retry_state.outcome.exception() if retry_state.outcome else None
@@ -231,6 +288,7 @@ class AdaptiveRateController:
         min_concurrency: int = 1,
         base_delay_s: float = 0.08,
         max_delay_s: float = 8.0,
+        recovery_streak: int = 4,
     ) -> None:
         self.max_concurrency = max(1, max_concurrency)
         self.min_concurrency = max(1, min(min_concurrency, self.max_concurrency))
@@ -238,12 +296,13 @@ class AdaptiveRateController:
         self.base_delay_s = max(0.0, base_delay_s)
         self.current_delay_s = self.base_delay_s
         self.max_delay_s = max(self.base_delay_s, max_delay_s)
+        self.recovery_streak = max(1, recovery_streak)
         self._ok_streak = 0
         self._cooldown_until = 0.0
 
     def record_success(self) -> None:
         self._ok_streak += 1
-        if self._ok_streak >= 8:
+        if self._ok_streak >= self.recovery_streak:
             self._ok_streak = 0
             if self.current_limit < self.max_concurrency:
                 self.current_limit += 1
@@ -252,8 +311,9 @@ class AdaptiveRateController:
     def record_throttle(self, retry_after_s: float | None = None) -> float:
         self._ok_streak = 0
         self.current_limit = max(self.min_concurrency, self.current_limit // 2)
-        self.current_delay_s = min(self.max_delay_s, max(self.current_delay_s * 2.0, 0.5))
-        jitter = random.uniform(0.2, 1.0)
+        base_backoff = max(self.current_delay_s * 2.0, retry_after_s or 0.0, 0.05)
+        self.current_delay_s = min(self.max_delay_s, base_backoff)
+        jitter = random.uniform(0.05, 0.25) if self.max_delay_s <= 1.0 else random.uniform(0.2, 1.0)
         wait_s = (retry_after_s if retry_after_s is not None else self.current_delay_s) + jitter
         self._cooldown_until = max(self._cooldown_until, time.monotonic() + wait_s)
         return wait_s
@@ -266,15 +326,15 @@ class AdaptiveRateController:
             await asyncio.sleep(self.current_delay_s * random.uniform(0.85, 1.15))
 
 
-def run_async(coro: Awaitable[T]) -> T:
+def run_async(coro: Coroutine[Any, Any, T]) -> T:
     """Run an async coroutine safely in both standard Python and active Jupyter/Kaggle event loops."""
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
-        return asyncio.run(coro)  # type: ignore[arg-type]
-    import nest_asyncio
-    nest_asyncio.apply()
-    return loop.run_until_complete(coro)
+        return asyncio.run(coro)
+    import nest_asyncio  # pragma: no cover
+    nest_asyncio.apply()  # pragma: no cover
+    return loop.run_until_complete(coro)  # pragma: no cover
 
 
 async def async_http2_map(
@@ -284,12 +344,15 @@ async def async_http2_map(
     worker: Callable[[httpx.AsyncClient, T], Awaitable[object]],
     controller: AdaptiveRateController,
     desc: str = "HTTP/2 async fetch",
+    max_retries: int = 5,
 ) -> list[tuple[T, object | None, BaseException | None]]:
-    """Execute concurrent HTTP/2 requests with AIMD adaptive throttling and retry backoff."""
+    """Execute concurrent HTTP/2 requests with live dynamic AIMD concurrency enforcement and backoff."""
     if not items:
         return []
+    attempts_cap = max(1, max_retries)
     results: list[tuple[T, object | None, BaseException | None]] = []
-    sem = asyncio.Semaphore(controller.max_concurrency)
+    cond = asyncio.Condition()
+    in_flight = 0
     pbar = tqdm(total=len(items), desc=desc)
 
     limits = httpx.Limits(max_connections=controller.max_concurrency * 2, max_keepalive_connections=controller.max_concurrency)
@@ -302,8 +365,12 @@ async def async_http2_map(
         follow_redirects=True,
     ) as client:
         async def _run_one(item: T) -> tuple[T, object | None, BaseException | None]:
-            async with sem:
-                for attempt in range(1, 6):
+            nonlocal in_flight
+            async with cond:
+                await cond.wait_for(lambda: in_flight < controller.current_limit)
+                in_flight += 1
+            try:
+                for attempt in range(1, attempts_cap + 1):
                     await controller.wait_turn()
                     try:
                         val = await worker(client, item)
@@ -317,17 +384,21 @@ async def async_http2_map(
                             return item, None, exc
                         if _is_gh_retryable(exc) or _is_registry_retryable(exc):
                             hdrs = exc.response.headers
-                            ra = _parse_reset_delay(hdrs.get("Retry-After") or hdrs.get("RateLimit-Reset") or hdrs.get("X-RateLimit-Reset") or "")
+                            ra = _parse_reset_delay(
+                                hdrs.get("Retry-After") or hdrs.get("RateLimit-Reset") or hdrs.get("X-RateLimit-Reset"),
+                                min_s=0.0 if controller.max_delay_s < 1.0 else 2.0,
+                                max_s=max(controller.max_delay_s, 300.0),
+                            )
                             wait_s = controller.record_throttle(ra)
-                            logger.warning(f"[{desc}] HTTP {code} (attempt {attempt}/5); AIMD backoff {wait_s:.1f}s")
-                            if attempt < 5:
+                            logger.warning(f"[{desc}] HTTP {code} (attempt {attempt}/{attempts_cap}); AIMD limit={controller.current_limit}, backoff={wait_s:.1f}s")
+                            if attempt < attempts_cap:
                                 continue
                         pbar.update(1)
                         return item, None, exc
                     except (httpx.TimeoutException, httpx.TransportError) as exc:
                         wait_s = controller.record_throttle()
-                        logger.warning(f"[{desc}] {type(exc).__name__} (attempt {attempt}/5); backoff {wait_s:.1f}s")
-                        if attempt < 5:
+                        logger.warning(f"[{desc}] {type(exc).__name__} (attempt {attempt}/{attempts_cap}); backoff={wait_s:.1f}s")
+                        if attempt < attempts_cap:
                             continue
                         pbar.update(1)
                         return item, None, exc
@@ -336,6 +407,10 @@ async def async_http2_map(
                         return item, None, exc
                 pbar.update(1)
                 return item, None, RuntimeError("Exhausted retries")
+            finally:
+                async with cond:
+                    in_flight -= 1
+                    cond.notify_all()
 
         try:
             gathered = await asyncio.gather(*(_run_one(it) for it in items))
@@ -373,7 +448,7 @@ GLAMA_HEADERS = {"Accept": "application/json"}
 if GLAMA_API_KEY:
     GLAMA_HEADERS["Authorization"] = f"Bearer {GLAMA_API_KEY}"
 
-PUBLIC_JSON_HEADERS = {"Accept": "application/json", "User-Agent": "agent-resources-medallion/0.2"}
+PUBLIC_JSON_HEADERS = {"Accept": "application/json", "User-Agent": "agent-resources-medallion/0.2.1"}
 
 
 @retry(retry=retry_if_exception(_is_gh_retryable), wait=WaitGitHubRateLimit(), stop=stop_after_attempt(6), before_sleep=_log_retry, reraise=True)
@@ -439,10 +514,14 @@ def close_all_clients() -> None:
 atexit.register(close_all_clients)
 
 
-async def _crawlee_camoufox_async(urls: list[str]) -> dict[str, str]:
-    from camoufox import AsyncNewBrowser
-    from crawlee.browsers import BrowserPool, PlaywrightBrowserController, PlaywrightBrowserPlugin
-    from crawlee.crawlers import PlaywrightCrawler, PlaywrightCrawlingContext
+async def _crawlee_camoufox_async(urls: list[str]) -> dict[str, str]:  # pragma: no cover
+    from camoufox import AsyncNewBrowser  # ty: ignore[import-not-found]
+    from crawlee.browsers import (  # ty: ignore[import-not-found]
+        BrowserPool,
+        PlaywrightBrowserController,
+        PlaywrightBrowserPlugin,
+    )
+    from crawlee.crawlers import PlaywrightCrawler, PlaywrightCrawlingContext  # ty: ignore[import-not-found]
 
     class CamoufoxPlugin(PlaywrightBrowserPlugin):
         async def new_browser(self) -> PlaywrightBrowserController:

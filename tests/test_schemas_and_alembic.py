@@ -91,7 +91,7 @@ def test_every_model_field_has_description(model_cls: type) -> None:
 def test_pipeline_config_validation() -> None:
     cfg = PipelineConfig()
     assert cfg.github_pages_per_seed >= 1
-    assert cfg.max_concurrency >= 1
+    assert cfg.backfill_top_n >= 0
     with pytest.raises(ValueError):
         PipelineConfig(github_pages_per_seed=0)
 
@@ -114,7 +114,7 @@ def test_pandera_gold_and_topic_schemas() -> None:
                 "has_license": True,
                 "has_readme": True,
                 "readme_chars": 4200,
-                "registry_source_count": 2,
+                "registry_source_count": 12,
                 "has_official_listing": True,
                 "total_downloads": 5000,
                 "ecosystem_score": 0.85,
@@ -168,7 +168,7 @@ def test_alembic_bronze_cache_and_sqlite_finalize(tmp_path: Path, monkeypatch: p
         sess.commit()
         assert is_cache_fresh(sess, "k1", ttl_hours=24.0) is True
         row = sess.get(BronzeSourcePayload, ("glama", "item_1"))
-        assert row is not None and json.loads(row.payload_json)["name"] == "b"
+        assert row is not None and json.loads(row.raw_json)["name"] == "b"
 
     create_analytical_views()
     finalize_sqlite_for_export()
