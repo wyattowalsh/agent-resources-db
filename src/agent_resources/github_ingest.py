@@ -190,9 +190,14 @@ def run_github_discovery_and_pruning(
         repos_df = pl.DataFrame([r.model_dump() for r in session.exec(select(SilverRepo)).all()]).with_columns(
             (pl.col("pushed_at") >= recent_cutoff).alias("is_recent")
         )
-        edges_df = pl.DataFrame(
-            [e.model_dump() for e in session.exec(select(SilverRepoTopic).where(SilverRepoTopic.source.like("seed:%"))).all()]
-        )
+        edges_rows = [
+            e.model_dump()
+            for e in session.exec(select(SilverRepoTopic).where(SilverRepoTopic.source.like("seed:%"))).all()
+        ]
+        if not edges_rows:
+            logger.warning("No seed co-occurrence edges found; skipping pruning funnel.")
+            return
+        edges_df = pl.DataFrame(edges_rows)
 
         cooccur_df = (
             edges_df.join(repos_df.select(["id", "stars", "is_recent"]), left_on="repo_id", right_on="id", how="left")

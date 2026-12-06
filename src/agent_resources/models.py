@@ -203,10 +203,25 @@ def init_and_upgrade_alembic() -> AlembicConfig:
     cfg.set_main_option("script_location", str(ALEMBIC_DIR))
     cfg.set_main_option("sqlalchemy.url", DB_URL)
 
-    if not list(versions_dir.glob("*.py")):
-        command.revision(cfg, message="init_medallion_bronze_silver_gold", autogenerate=True)
+    # Deterministic baseline revision ID so Run 2+ on fresh Kaggle containers
+    # (where /tmp/alembic/versions is recreated) matches alembic_version in the copied DB.
+    baseline_rev = "0001_medallion"
+    if not list(versions_dir.glob(f"{baseline_rev}_*.py")):
+        if inspect(engine).has_table("alembic_version"):
+            # DB came from a prior container; stamp cleanly to deterministic baseline after generating script
+            with engine.begin() as conn:
+                conn.execute(text("DELETE FROM alembic_version;"))
+        command.revision(
+            cfg,
+            rev_id=baseline_rev,
+            message="init_medallion_bronze_silver_gold",
+            autogenerate=True,
+        )
+        if inspect(engine).has_table("silver_repo"):
+            command.stamp(cfg, baseline_rev)
     command.upgrade(cfg, "head")
-    logger.success(f"Alembic at head ({DB_PATH.name}) -> {sorted(inspect(engine).get_table_names())}")
+    SQLModel.metadata.create_all(engine)
+    logger.success(f"Alembic at head ({baseline_rev}) on {DB_PATH.name} -> {sorted(inspect(engine).get_table_names())}")
     return cfg
 
 

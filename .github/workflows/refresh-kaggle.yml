@@ -1,9 +1,8 @@
-name: Refresh Kaggle Medallion Pipeline & Dataset
+name: Manual Kaggle Push & Dataset Sync
 
 on:
-  schedule:
-    # Run daily at 06:00 UTC
-    - cron: "0 6 * * *"
+  # Kaggle's native Notebook Scheduler owns the daily cron.
+  # Use this workflow manually if you want to trigger a remote push from GitHub.
   workflow_dispatch:
 
 jobs:
@@ -28,28 +27,4 @@ jobs:
           KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
         run: |
           kaggle kernels push -p kaggle/
-          echo "Waiting for Kaggle kernel execution to complete..."
-          for i in $(seq 1 60); do
-            STATUS=$(kaggle kernels status wyattowalsh/agent-resources-medallion-pipeline || true)
-            echo "[$i] $STATUS"
-            if echo "$STATUS" | grep -qi "complete"; then
-              break
-            fi
-            if echo "$STATUS" | grep -qi "error\|cancel"; then
-              echo "Kaggle kernel failed: $STATUS"
-              exit 1
-            fi
-            sleep 30
-          done
-
-      - name: Publish updated Kaggle Dataset version
-        env:
-          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
-          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
-          KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
-        run: |
-          mkdir -p /tmp/kaggle_ds_out
-          kaggle kernels output wyattowalsh/agent-resources-medallion-pipeline -p /tmp/kaggle_ds_out
-          cp kaggle/dataset-metadata.json /tmp/kaggle_ds_out/dataset-metadata.json
-          kaggle datasets version -p /tmp/kaggle_ds_out -m "Automated daily Medallion refresh ($(date -u +%Y-%m-%d))" --dir-mode zip || \
-            kaggle datasets create -p /tmp/kaggle_ds_out --dir-mode zip
+          echo "Triggered Kaggle notebook execution."

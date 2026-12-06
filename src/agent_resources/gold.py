@@ -63,6 +63,9 @@ def build_gold_marts() -> pl.DataFrame:
         return pl.DataFrame()
 
     gh_clean = pl.DataFrame(repos_rows).filter((~pl.col("is_archived")) & (~pl.col("is_fork")))
+    if gh_clean.height == 0:
+        logger.warning("All SilverRepo rows are archived/forks; skipping Gold mart build.")
+        return gh_clean
     rm_df = pl.DataFrame(rm_rows) if rm_rows else pl.DataFrame(schema={"repo_id": pl.Int64, "readme_chars": pl.Int64})
 
     reg_agg = (

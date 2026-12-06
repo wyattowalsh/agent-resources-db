@@ -411,6 +411,11 @@ def run_directories_and_skills(
             except Exception as e:
                 logger.warning(f"mcp.so discovery skipped ({type(e).__name__}: {e})")
 
-        counts_df = pl.DataFrame([r.model_dump() for r in session.exec(select(SilverRegistryListing)).all()]).group_by(["source", "listing_type"]).len().sort("len", descending=True)
+        reg_all = [r.model_dump() for r in session.exec(select(SilverRegistryListing)).all()]
+        counts_df = (
+            pl.DataFrame(reg_all).group_by(["source", "listing_type"]).len().sort("len", descending=True)
+            if reg_all
+            else pl.DataFrame(schema={"source": pl.String, "listing_type": pl.String, "len": pl.UInt32})
+        )
     logger.success("All external directories synced into SilverRegistryListing:")
     print(counts_df)
