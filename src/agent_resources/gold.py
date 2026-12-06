@@ -166,7 +166,11 @@ def build_gold_marts() -> pl.DataFrame:
         pl.Series("ecosystem_score", eco_score),
     ).sort(["ecosystem_score", "stars"], descending=True)
 
+    from sqlalchemy import delete as sa_delete
+
     with Session(engine) as session:
+        # Rebuild Gold mart atomically so newly archived/deleted repos never linger
+        session.exec(sa_delete(GoldAgentRepoMart))
         for row in gold_df.iter_rows(named=True):
             session.merge(
                 GoldAgentRepoMart(

@@ -289,7 +289,10 @@ def _ingest_github_catalog(
             added += 1
 
     try:
-        tree = gh_get(f"/repos/{owner_repo}/git/trees/HEAD", params={"recursive": 1}).get("tree", [])
+        tree_resp = gh_get(f"/repos/{owner_repo}/git/trees/HEAD", params={"recursive": 1})
+        if tree_resp.get("truncated"):
+            logger.warning(f"GitHub recursive tree truncated for {owner_repo}; some deep files may be omitted.")
+        tree = tree_resp.get("tree", [])
         for node in tree:
             p = node.get("path", "")
             if p.endswith("SKILL.md") or p.endswith("plugin.json"):

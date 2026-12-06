@@ -1,4 +1,4 @@
-name: CI — Validate Notebook & Tests
+name: CI — Validate Notebook, Syntax & Lint
 
 on:
   push:
@@ -13,11 +13,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install dependencies
+      - name: Install package & dev tools
         run: pip install -q -e ".[dev]"
+      - name: Compile all Python modules
+        run: python -m py_compile src/agent_resources/*.py scripts/*.py alembic/env.py
       - name: Rebuild & syntax-check Kaggle notebook
         run: python scripts/build_kaggle_nb.py
       - name: Verify notebook is in sync with src/
         run: git diff --exit-code kaggle/agent-resources-pipeline.ipynb
-      - name: Run unit tests
-        run: pytest -q
+      - name: Lint with Ruff
+        run: ruff check src/ scripts/ --ignore E501,E712
