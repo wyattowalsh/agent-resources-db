@@ -150,10 +150,15 @@ class WaitGitHubRateLimit(wait_base):
 
 
 def _is_registry_retryable(exc: BaseException) -> bool:
-    if isinstance(exc, (httpx.TimeoutException, httpx.TransportError)):
+    if isinstance(exc, (httpx.TimeoutException, httpx.TransportError, TimeoutError, ConnectionError)):
         return True
-    if isinstance(exc, httpx.HTTPStatusError):
-        return exc.response.status_code in (429, 500, 502, 503, 504)
+    resp = getattr(exc, "response", None)
+    if resp is not None:
+        code = getattr(resp, "status_code", None)
+        return code in (429, 500, 502, 503, 504)
+    # Retry generic curl_cffi transport/timeout errors without retrying 401/403
+    if type(exc).__module__.startswith("curl_cffi"):
+        return True
     return False
 
 
@@ -163,8 +168,9 @@ class WaitStandardRateLimit(wait_base):
 
     def __call__(self, retry_state) -> float:
         exc = retry_state.outcome.exception() if retry_state.outcome else None
-        if isinstance(exc, httpx.HTTPStatusError):
-            hdrs = exc.response.headers
+        resp = getattr(exc, "response", None) if exc is not None else None
+        if resp is not None:
+            hdrs = getattr(resp, "headers", {}) or {}
             for key in ("RateLimit-Reset", "Retry-After"):
                 if key in hdrs:
                     try:

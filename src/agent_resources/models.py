@@ -224,75 +224,84 @@ def init_and_upgrade_alembic() -> AlembicConfig:
     cfg.set_main_option("script_location", str(ALEMBIC_DIR))
     cfg.set_main_option("sqlalchemy.url", DB_URL)
 
-    # Deterministic baseline revision ID so Run 2+ on fresh Kaggle containers
-    # (where /tmp/alembic/versions is recreated) matches alembic_version in the copied DB.
+    # Deterministic baseline revision ID: autogenerates the exact diff against any mounted
+    # prior DB (emitting ONLY missing tables/columns) and ALWAYS executes `upgrade head`
+    # via SQLite batch mode so newly added columns migrate seamlessly on Run 2+.
     baseline_rev = "0001_medallion"
     if not list(versions_dir.glob(f"{baseline_rev}_*.py")):
         if inspect(engine).has_table("alembic_version"):
-            # DB came from a prior container; stamp cleanly to deterministic baseline after generating script
             with engine.begin() as conn:
                 conn.execute(text("DELETE FROM alembic_version;"))
         command.revision(
             cfg,
             rev_id=baseline_rev,
-            message="init_medallion_bronze_silver_gold",
+            message="sync_medallion_bronze_silver_gold",
             autogenerate=True,
         )
-        if inspect(engine).has_table("silver_repo"):
-            command.stamp(cfg, baseline_rev)
     command.upgrade(cfg, "head")
     SQLModel.metadata.create_all(engine)
     create_analytical_views()
-    logger.success(f"Alembic at head ({baseline_rev}) on {DB_PATH.name} -> {sorted(inspect(engine).get_table_names())}")
+    logger.success(f"Alembic upgraded to head ({baseline_rev}) on {DB_PATH.name} -> {sorted(inspect(engine).get_table_names())}")
     return cfg
 
 
 def create_analytical_views() -> None:
-    """Create composite indexes and ready-to-query SQL views for downstream Kaggle analysts."""
-    ddl = [
+    """Create composite indexes and refresh 6 ready-to-query SQL views (DROP+CREATE prevents stale schemas)."""
+    indexes = [
         "CREATE INDEX IF NOT EXISTS ix_reg_src_repo ON silver_registry_listing (source, github_full_name_lower);",
         "CREATE INDEX IF NOT EXISTS ix_gold_cat_score ON gold_agent_repo_mart (primary_category, ecosystem_score DESC);",
-        """CREATE VIEW IF NOT EXISTS v_top_agent_repos AS
-           SELECT full_name, primary_category, stars, stars_per_day, fork_ratio, days_since_push,
-                  is_active_90d, language, license_spdx, registry_source_count, has_official_listing,
-                  total_downloads, has_readme, ecosystem_score, discovery_source
-           FROM gold_agent_repo_mart
-           ORDER BY ecosystem_score DESC, stars DESC;""",
-        """CREATE VIEW IF NOT EXISTS v_category_summary AS
-           SELECT primary_category,
-                  COUNT(*) AS repo_count,
-                  SUM(CASE WHEN has_official_listing THEN 1 ELSE 0 END) AS official_repos,
-                  SUM(CASE WHEN is_active_90d THEN 1 ELSE 0 END) AS active_90d_repos,
-                  ROUND(AVG(stars), 1) AS avg_stars,
-                  MAX(stars) AS max_stars,
-                  SUM(total_downloads) AS total_downloads
-           FROM gold_agent_repo_mart
-           GROUP BY primary_category
-           ORDER BY repo_count DESC;""",
-        """CREATE VIEW IF NOT EXISTS v_source_coverage AS
-           SELECT source, listing_type,
-                  COUNT(*) AS listings,
-                  COUNT(DISTINCT CASE WHEN github_full_name_lower != '' THEN github_full_name_lower END) AS unique_github_repos,
-                  SUM(CASE WHEN is_official THEN 1 ELSE 0 END) AS official_listings,
-                  SUM(downloads) AS total_downloads
-           FROM silver_registry_listing
-           GROUP BY source, listing_type
-           ORDER BY listings DESC;""",
-        """CREATE VIEW IF NOT EXISTS v_glama_attribution AS
-           SELECT g.full_name, g.stars, g.primary_category, g.glama_urls_json
-           FROM gold_agent_repo_mart g
-           WHERE g.glama_urls_json != '[]'
-           ORDER BY g.stars DESC;""",
-        """CREATE VIEW IF NOT EXISTS v_repos_with_readmes AS
-           SELECT g.repo_id, g.full_name, g.primary_category, g.stars, g.ecosystem_score,
-                  r.readme_chars, r.readme_text
-           FROM gold_agent_repo_mart g
-           INNER JOIN silver_repo_readme r ON g.repo_id = r.repo_id
-           ORDER BY g.ecosystem_score DESC;""",
     ]
+    views = {
+        "v_top_agent_repos": """
+            SELECT full_name, primary_category, stars, stars_per_day, fork_ratio, days_since_push,
+                   is_active_90d, language, license_spdx, registry_source_count, has_official_listing,
+                   total_downloads, has_readme, ecosystem_score, discovery_source
+            FROM gold_agent_repo_mart
+            ORDER BY ecosystem_score DESC, stars DESC""",
+        "v_trending_repos": """
+            SELECT full_name, primary_category, stars, stars_per_day, fork_ratio, age_days,
+                   days_since_push, language, registry_source_count, has_official_listing, ecosystem_score
+            FROM gold_agent_repo_mart
+            WHERE is_active_90d = 1 AND stars >= 50
+            ORDER BY stars_per_day DESC, stars DESC""",
+        "v_category_summary": """
+            SELECT primary_category,
+                   COUNT(*) AS repo_count,
+                   SUM(CASE WHEN has_official_listing THEN 1 ELSE 0 END) AS official_repos,
+                   SUM(CASE WHEN is_active_90d THEN 1 ELSE 0 END) AS active_90d_repos,
+                   ROUND(AVG(stars), 1) AS avg_stars,
+                   MAX(stars) AS max_stars,
+                   SUM(total_downloads) AS total_downloads
+            FROM gold_agent_repo_mart
+            GROUP BY primary_category
+            ORDER BY repo_count DESC""",
+        "v_source_coverage": """
+            SELECT source, listing_type,
+                   COUNT(*) AS listings,
+                   COUNT(DISTINCT CASE WHEN github_full_name_lower != '' THEN github_full_name_lower END) AS unique_github_repos,
+                   SUM(CASE WHEN is_official THEN 1 ELSE 0 END) AS official_listings,
+                   SUM(downloads) AS total_downloads
+            FROM silver_registry_listing
+            GROUP BY source, listing_type
+            ORDER BY listings DESC""",
+        "v_glama_attribution": """
+            SELECT g.full_name, g.stars, g.primary_category, g.glama_urls_json
+            FROM gold_agent_repo_mart g
+            WHERE g.glama_urls_json != '[]'
+            ORDER BY g.stars DESC""",
+        "v_repos_with_readmes": """
+            SELECT g.repo_id, g.full_name, g.primary_category, g.stars, g.ecosystem_score,
+                   r.readme_chars, r.readme_text
+            FROM gold_agent_repo_mart g
+            INNER JOIN silver_repo_readme r ON g.repo_id = r.repo_id
+            ORDER BY g.ecosystem_score DESC""",
+    }
     with engine.begin() as conn:
-        for stmt in ddl:
+        for stmt in indexes:
             conn.execute(text(stmt))
+        for name, query in views.items():
+            conn.execute(text(f"DROP VIEW IF EXISTS {name};"))
+            conn.execute(text(f"CREATE VIEW {name} AS {query};"))
 
 
 def finalize_sqlite_for_export() -> None:

@@ -168,12 +168,15 @@ def run_mcp_registries(
                             raw_attrs = srv.get("attributes") or []
                             norm_attrs = [str(a) if not isinstance(a, dict) else str(a.get("name") or a.get("id") or a) for a in raw_attrs]
                             tools = srv.get("tools") or []
+                            ns = str(srv.get("namespace") or "")
+                            sl = str(srv.get("slug") or "")
+                            glama_url = str(srv.get("url") or (f"https://glama.ai/mcp/servers/{ns}/{sl}" if ns and sl else ""))
                             session.merge(
                                 SilverRegistryListing(
                                     source="glama", external_id=ext_id, listing_type="mcp_server",
                                     name=str(srv.get("name") or ""), title=str(srv.get("name") or ""),
                                     description=str(srv.get("description") or "")[:1000],
-                                    canonical_url=str(srv.get("url") or ""), repo_url=str(repo_url or ""),
+                                    canonical_url=glama_url, repo_url=str(repo_url or ""),
                                     github_full_name_lower=gh_full, repo_subpath=subpath,
                                     tools_count=len(tools) if isinstance(tools, list) else 0,
                                     is_official=any("official" in a.lower() for a in norm_attrs),

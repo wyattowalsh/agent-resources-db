@@ -12,7 +12,7 @@ from sqlalchemy import delete as sa_delete
 from sqlalchemy import text
 from sqlmodel import Session, select
 
-from .clients import IS_COLAB, IS_KAGGLE, WORK_DIR, close_all_clients, logger, utcnow
+from .clients import DB_PATH, IS_COLAB, IS_KAGGLE, WORK_DIR, close_all_clients, logger, utcnow
 from .github_ingest import minmax
 from .models import (
     BronzePipelineRun,
@@ -90,7 +90,26 @@ def run_data_quality_gates(gold_df: pl.DataFrame) -> dict:
     return report
 
 
-def build_gold_marts(run_started_at: datetime | None = None) -> pl.DataFrame:
+def run_stage(stage_name: str, fn, stage_errors: dict[str, str], **kwargs) -> bool:
+    """Fault-isolated stage runner so a single API outage never aborts Gold export & WAL checkpoint."""
+    t0 = utcnow()
+    try:
+        fn(**kwargs)
+        dt = (utcnow() - t0).total_seconds()
+        logger.success(f"Stage '{stage_name}' completed in {dt:.1f}s")
+        return True
+    except Exception as e:
+        dt = (utcnow() - t0).total_seconds()
+        err = f"{type(e).__name__}: {e}"
+        stage_errors[stage_name] = err
+        logger.error(f"Stage '{stage_name}' failed after {dt:.1f}s ({err}); continuing pipeline.")
+        return False
+
+
+def build_gold_marts(
+    run_started_at: datetime | None = None,
+    stage_errors: dict[str, str] | None = None,
+) -> pl.DataFrame:
     started = run_started_at or utcnow()
     run_id = f"run_{started.strftime('%Y%m%dT%H%M%SZ')}_{uuid.uuid4().hex[:6]}"
     runtime_name = "kaggle" if IS_KAGGLE else ("colab" if IS_COLAB else "local")
@@ -255,8 +274,10 @@ def build_gold_marts(run_started_at: datetime | None = None) -> pl.DataFrame:
     dq_report = run_data_quality_gates(gold_df)
 
     # Record run telemetry in BronzePipelineRun
+    stage_errs = stage_errors or {}
     finished = utcnow()
     approved_topics_n = sum(1 for t in topic_rows if t.get("status") == "keep")
+    run_status = "success" if (dq_report["passed"] and not stage_errs) else "partial"
     with Session(engine) as session:
         session.add(
             BronzePipelineRun(
@@ -265,18 +286,17 @@ def build_gold_marts(run_started_at: datetime | None = None) -> pl.DataFrame:
                 started_at=started,
                 finished_at=finished,
                 duration_s=round((finished - started).total_seconds(), 2),
-                status="success" if dq_report["passed"] else "partial",
+                status=run_status,
                 repos_total=int(gold_df.height),
                 listings_total=len(reg_rows),
                 topics_approved=approved_topics_n,
                 readmes_cached=len(rm_full_rows),
                 dq_passed=bool(dq_report["passed"]),
-                notes_json=json.dumps(dq_report["source_coverage"]),
+                notes_json=json.dumps({"source_coverage": dq_report["source_coverage"], "stage_errors": stage_errs}),
             )
         )
         session.commit()
 
-    # Build Gap Mart + Downstream README Parquet Corpus
     gap_mart_df = (
         reg_agg.join(gh_clean.select(["full_name_lower"]), left_on="github_full_name_lower", right_on="full_name_lower", how="anti")
         .with_columns((pl.lit("https://github.com/") + pl.col("github_full_name_lower")).alias("github_url"))
@@ -298,19 +318,30 @@ def build_gold_marts(run_started_at: datetime | None = None) -> pl.DataFrame:
         WORK_DIR / "gold_agent_repo_mart.csv"
     )
 
+    finalize_sqlite_for_export()
+    close_all_clients()
+
+    top_langs = dict(gold_df.filter(pl.col("language") != "").group_by("language").len().sort("len", descending=True).head(12).iter_rows())
+    top_lics = dict(gold_df.filter(pl.col("license_spdx") != "").group_by("license_spdx").len().sort("len", descending=True).head(10).iter_rows())
+    cat_counts = dict(gold_df.group_by("primary_category").len().sort("len", descending=True).iter_rows())
+    db_mb = round(DB_PATH.stat().st_size / (1024 * 1024), 2) if DB_PATH.exists() else 0.0
+
     manifest = {
-        "schema_version": "1.0.0",
+        "schema_version": "1.1.0",
         "alembic_revision": "0001_medallion",
         "run_id": run_id,
         "runtime": runtime_name,
+        "status": run_status,
         "built_at": finished.isoformat(),
+        "sqlite_size_mb": db_mb,
+        "stage_errors": stage_errs,
+        "category_counts": cat_counts,
+        "top_languages": top_langs,
+        "top_licenses": top_lics,
         "attribution": "MCP directory data includes records from Glama (https://glama.ai); canonical glama_url links are preserved per the Glama API Data License.",
         "data_quality": dq_report,
     }
     (WORK_DIR / "gold_manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-
-    finalize_sqlite_for_export()
-    close_all_clients()
 
     logger.success(
         f"Gold marts exported to {WORK_DIR} -> {gold_df.height:,} repos "

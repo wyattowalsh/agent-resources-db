@@ -62,19 +62,25 @@ Self-contained **Bronze -> Silver -> Gold** pipeline built on **httpx**, **logur
     code_cell("5. External Registries & Directories (8 Sources)", _strip_internal_imports((SRC / "registry_ingest.py").read_text())),
     code_cell("6. Gold Mart Builder & Auto-Taxonomy", _strip_internal_imports((SRC / "gold.py").read_text())),
     code_cell(
-        "7. Run Full End-to-End Pipeline",
+        "7. Run Full End-to-End Pipeline (Fault-Isolated Stages)",
         """
 run_started = utcnow()
-run_github_discovery_and_pruning(pages_per_seed=2, top_candidates=80, harvest_top_k=25, min_stars=25)
-run_mcp_registries(official_max_pages=50, glama_max_pages=50, pulsemcp_max_pages=50)
-run_directories_and_skills(mcpso_max_urls=2000)
-run_backfill_and_readmes(backfill_top_n=250, readme_top_n=150)
-gold_df = build_gold_marts(run_started_at=run_started)
+stage_errors: dict[str, str] = {}
 
-print(gold_df.group_by("primary_category").len().sort("len", descending=True))
-gold_df.select(
-    ["full_name", "primary_category", "stars", "stars_per_day", "fork_ratio", "is_active_90d", "registry_source_count", "has_official_listing", "total_downloads", "has_readme", "ecosystem_score"]
-).head(25)
+run_stage("github_discovery_pruning", run_github_discovery_and_pruning, stage_errors, pages_per_seed=2, top_candidates=80, harvest_top_k=25, min_stars=25)
+run_stage("mcp_registries", run_mcp_registries, stage_errors, official_max_pages=50, glama_max_pages=50, pulsemcp_max_pages=50)
+run_stage("directories_and_skills", run_directories_and_skills, stage_errors, mcpso_max_urls=2000)
+run_stage("backfill_and_readmes", run_backfill_and_readmes, stage_errors, backfill_top_n=250, readme_top_n=150)
+
+gold_df = build_gold_marts(run_started_at=run_started, stage_errors=stage_errors)
+if stage_errors:
+    logger.warning(f"Completed with partial stage errors: {stage_errors}")
+
+if gold_df.height > 0:
+    print(gold_df.group_by("primary_category").len().sort("len", descending=True))
+    gold_df.select(
+        ["full_name", "primary_category", "stars", "stars_per_day", "fork_ratio", "is_active_90d", "registry_source_count", "has_official_listing", "total_downloads", "has_readme", "ecosystem_score"]
+    ).head(25)
 """,
     ),
 ]
