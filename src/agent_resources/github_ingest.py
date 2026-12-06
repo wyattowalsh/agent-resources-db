@@ -400,14 +400,14 @@ def run_backfill_and_readmes(
             session.commit()
             time.sleep(core_delay)
 
+        MAX_README_CHARS = 150_000
         top_repos = sorted(
             session.exec(select(SilverRepo).where((SilverRepo.is_archived == False) & (SilverRepo.is_fork == False))).all(),  # noqa: E712
             key=lambda r: r.stars, reverse=True,
         )
-        cached_rm = set(session.exec(select(SilverRepoReadme.repo_id)).all())
         rm_targets = [
             r for r in top_repos[:readme_top_n]
-            if r.id not in cached_rm and session.get(BronzeFetchLog, f"gh:readme:{r.id}") is None
+            if not is_cache_fresh(session, f"gh:readme:{r.id}", ttl_hours=cache_ttl_hours)
         ]
 
         rm_ok, rm_skip = 0, 0
@@ -415,11 +415,14 @@ def run_backfill_and_readmes(
             ckey = f"gh:readme:{r.id}"
             try:
                 md_text = gh_get_raw(f"/repos/{r.full_name}/readme")
+                true_len = len(md_text)
+                if true_len > MAX_README_CHARS:
+                    md_text = md_text[:MAX_README_CHARS] + "\n\n<!-- truncated by agent-resources-db -->"
                 session.merge(
                     SilverRepoReadme(
                         repo_id=r.id,
                         readme_sha=payload_sha256(md_text)[:16],
-                        readme_chars=len(md_text),
+                        readme_chars=true_len,
                         readme_text=md_text,
                         fetched_at=utcnow(),
                     )

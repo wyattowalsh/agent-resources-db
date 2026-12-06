@@ -1,22 +1,27 @@
-"""Gold layer mart builder: 9-source merge, auto-taxonomy, velocity/freshness, and Parquet/CSV export."""
+"""Gold layer mart builder: 9-source merge, damped velocity, auto-taxonomy, DQ gates, telemetry, and exports."""
 from __future__ import annotations
 
 import json
 import re
+import uuid
 from datetime import datetime
 
 import numpy as np
 import polars as pl
+from sqlalchemy import delete as sa_delete
+from sqlalchemy import text
 from sqlmodel import Session, select
 
-from .clients import WORK_DIR, logger, utcnow
+from .clients import IS_COLAB, IS_KAGGLE, WORK_DIR, close_all_clients, logger, utcnow
 from .github_ingest import minmax
 from .models import (
+    BronzePipelineRun,
     GoldAgentRepoMart,
     SilverRegistryListing,
     SilverRepo,
     SilverRepoReadme,
     SilverTopic,
+    create_analytical_views,
     engine,
     finalize_sqlite_for_export,
 )
@@ -40,8 +45,8 @@ TAXONOMY_RULES: list[tuple[str, re.Pattern]] = [
 
 
 def classify_repo(topics_json: str, desc: str, listing_types: list[str]) -> tuple[str, list[str]]:
-    text = f"{topics_json} {desc or ''}"
-    matched = [label for label, rx in TAXONOMY_RULES if rx.search(text)]
+    text_blob = f"{topics_json} {desc or ''}"
+    matched = [label for label, rx in TAXONOMY_RULES if rx.search(text_blob)]
     if "mcp_server" in listing_types and "mcp-server" not in matched:
         matched.insert(0, "mcp-server")
     if "skill" in listing_types and "agent-skills" not in matched:
@@ -51,11 +56,49 @@ def classify_repo(topics_json: str, desc: str, listing_types: list[str]) -> tupl
     return (matched[0] if matched else "general-ai-agent"), (matched or ["general-ai-agent"])
 
 
-def build_gold_marts() -> pl.DataFrame:
+def run_data_quality_gates(gold_df: pl.DataFrame) -> dict:
+    """Runs automated DQ assertions before packaging the Kaggle Dataset."""
+    dup_repos = gold_df.height - gold_df["full_name_lower"].n_unique() if gold_df.height else 0
+    archived_leaks = int(gold_df.filter(pl.col("is_archived") | pl.col("is_fork")).height) if gold_df.height else 0
+    glama_missing_url = (
+        int(gold_df.filter(pl.col("is_on_glama") & (pl.col("glama_urls").list.len() == 0)).height)
+        if gold_df.height
+        else 0
+    )
+    with engine.connect() as conn:
+        fk_violations = len(conn.execute(text("PRAGMA foreign_key_check;")).fetchall())
+
+    source_coverage = {
+        s: int(gold_df.filter(pl.col(f"is_on_{s}")).height) if gold_df.height else 0
+        for s in ALL_SOURCES
+    }
+    passed = (dup_repos == 0) and (archived_leaks == 0) and (glama_missing_url == 0) and (fk_violations == 0)
+    report = {
+        "passed": passed,
+        "checked_at": utcnow().isoformat(),
+        "gold_repo_count": int(gold_df.height),
+        "duplicate_full_name_lower": int(dup_repos),
+        "archived_or_fork_leaks": archived_leaks,
+        "glama_missing_attribution_url": glama_missing_url,
+        "sqlite_fk_violations": fk_violations,
+        "source_coverage": source_coverage,
+    }
+    if passed:
+        logger.success(f"Data Quality Gates PASSED (0 dups, 0 leaks, 0 FK violations, 100% Glama attribution)")
+    else:
+        logger.error(f"Data Quality Gates FAILED: {report}")
+    return report
+
+
+def build_gold_marts(run_started_at: datetime | None = None) -> pl.DataFrame:
+    started = run_started_at or utcnow()
+    run_id = f"run_{started.strftime('%Y%m%dT%H%M%SZ')}_{uuid.uuid4().hex[:6]}"
+    runtime_name = "kaggle" if IS_KAGGLE else ("colab" if IS_COLAB else "local")
+
     with Session(engine) as session:
         repos_rows = [r.model_dump() for r in session.exec(select(SilverRepo)).all()]
         reg_rows = [r.model_dump() for r in session.exec(select(SilverRegistryListing)).all()]
-        rm_rows = [{"repo_id": r.repo_id, "readme_chars": r.readme_chars} for r in session.exec(select(SilverRepoReadme)).all()]
+        rm_full_rows = [r.model_dump() for r in session.exec(select(SilverRepoReadme)).all()]
         topic_rows = [t.model_dump() for t in session.exec(select(SilverTopic)).all()]
 
     if not repos_rows:
@@ -66,7 +109,12 @@ def build_gold_marts() -> pl.DataFrame:
     if gh_clean.height == 0:
         logger.warning("All SilverRepo rows are archived/forks; skipping Gold mart build.")
         return gh_clean
-    rm_df = pl.DataFrame(rm_rows) if rm_rows else pl.DataFrame(schema={"repo_id": pl.Int64, "readme_chars": pl.Int64})
+
+    rm_meta_df = (
+        pl.DataFrame([{"repo_id": r["repo_id"], "readme_chars": r["readme_chars"]} for r in rm_full_rows])
+        if rm_full_rows
+        else pl.DataFrame(schema={"repo_id": pl.Int64, "readme_chars": pl.Int64})
+    )
 
     reg_agg = (
         pl.DataFrame(reg_rows)
@@ -102,7 +150,7 @@ def build_gold_marts() -> pl.DataFrame:
 
     gold_df = (
         gh_clean.join(reg_agg, left_on="full_name_lower", right_on="github_full_name_lower", how="left")
-        .join(rm_df, left_on="id", right_on="repo_id", how="left")
+        .join(rm_meta_df, left_on="id", right_on="repo_id", how="left")
         .with_columns(
             pl.col("sources").fill_null(pl.lit([], dtype=pl.List(pl.String))),
             pl.col("listing_types").fill_null(pl.lit([], dtype=pl.List(pl.String))),
@@ -119,6 +167,7 @@ def build_gold_marts() -> pl.DataFrame:
         )
         .with_columns(
             (pl.col("readme_chars") > 0).alias("has_readme"),
+            ((pl.col("license_spdx") != "") & (pl.col("license_spdx") != "NOASSERTION")).alias("has_license"),
             *[pl.col("sources").list.contains(s).alias(f"is_on_{s}") for s in ALL_SOURCES],
         )
     )
@@ -136,19 +185,26 @@ def build_gold_marts() -> pl.DataFrame:
     age_days = np.array([_days_ago(x) for x in gold_df["created_at"].to_list()], dtype=np.float64)
     push_days = np.array([_days_ago(x) for x in gold_df["pushed_at"].to_list()], dtype=np.float64)
     stars_arr = gold_df["stars"].to_numpy().astype(np.float64)
+    forks_arr = gold_df["forks"].to_numpy().astype(np.float64)
     dl_arr = gold_df["total_downloads"].to_numpy().astype(np.float64)
     reg_arr = gold_df["registry_source_count"].to_numpy().astype(np.float64)
     off_arr = gold_df["has_official_listing"].to_numpy().astype(np.float64)
+    lic_arr = gold_df["has_license"].to_numpy().astype(np.float64)
 
-    stars_per_day = np.round(np.where(np.isfinite(age_days), stars_arr / np.maximum(age_days, 7.0), 0.0), 3)
+    # Bayesian-damped velocity (age + 30d) prevents 3-day viral spikes from dominating mature tools
+    stars_per_day = np.round(np.where(np.isfinite(age_days), stars_arr / (np.maximum(age_days, 1.0) + 30.0), 0.0), 3)
+    fork_ratio = np.round(np.minimum(forks_arr / np.maximum(stars_arr, 1.0), 1.0), 4)
+    is_active_90d = np.isfinite(push_days) & (push_days <= 90.0)
     freshness = np.where(np.isfinite(push_days), np.exp(-push_days / 120.0), 0.0)
+
     eco_score = np.round(
-        0.35 * minmax(np.log1p(stars_arr))
+        0.30 * minmax(np.log1p(stars_arr))
         + 0.15 * minmax(np.log1p(stars_per_day))
         + 0.15 * minmax(np.log1p(dl_arr))
         + 0.15 * minmax(reg_arr)
         + 0.10 * off_arr
-        + 0.10 * freshness,
+        + 0.10 * freshness
+        + 0.05 * lic_arr,
         4,
     )
 
@@ -161,34 +217,66 @@ def build_gold_marts() -> pl.DataFrame:
     gold_df = gold_df.with_columns(
         pl.Series("primary_category", primaries),
         pl.Series("categories", all_cats, dtype=pl.List(pl.String)),
+        pl.Series("age_days", np.round(np.nan_to_num(age_days, nan=-1.0), 1)),
         pl.Series("days_since_push", np.round(np.nan_to_num(push_days, nan=-1.0), 1)),
+        pl.Series("is_active_90d", is_active_90d.tolist(), dtype=pl.Boolean),
         pl.Series("stars_per_day", stars_per_day),
+        pl.Series("fork_ratio", fork_ratio),
         pl.Series("ecosystem_score", eco_score),
     ).sort(["ecosystem_score", "stars"], descending=True)
 
-    from sqlalchemy import delete as sa_delete
+    # Atomic bulk rebuild of GoldAgentRepoMart using add_all (5-10x faster than merge)
+    gold_objects = [
+        GoldAgentRepoMart(
+            repo_id=int(row["id"]), full_name=row["full_name"],
+            primary_category=row["primary_category"], categories_json=json.dumps(row["categories"]),
+            stars=int(row["stars"]), stars_per_day=float(row["stars_per_day"]),
+            fork_ratio=float(row["fork_ratio"]), age_days=float(row["age_days"]),
+            days_since_push=float(row["days_since_push"]), is_active_90d=bool(row["is_active_90d"]),
+            language=row["language"], license_spdx=row["license_spdx"], has_license=bool(row["has_license"]),
+            has_readme=bool(row["has_readme"]), readme_chars=int(row["readme_chars"]),
+            registry_source_count=int(row["registry_source_count"]),
+            has_official_listing=bool(row["has_official_listing"]),
+            total_listings=int(row["total_listings"]), total_downloads=int(row["total_downloads"]),
+            total_tools=int(row["total_tools"]), total_remotes=int(row["total_remotes"]),
+            sources_json=json.dumps(row["sources"]), glama_urls_json=json.dumps(row["glama_urls"]),
+            ecosystem_score=float(row["ecosystem_score"]), discovery_source=row["discovery_source"],
+            built_at=utcnow(),
+        )
+        for row in gold_df.iter_rows(named=True)
+    ]
 
     with Session(engine) as session:
-        # Rebuild Gold mart atomically so newly archived/deleted repos never linger
         session.exec(sa_delete(GoldAgentRepoMart))
-        for row in gold_df.iter_rows(named=True):
-            session.merge(
-                GoldAgentRepoMart(
-                    repo_id=int(row["id"]), full_name=row["full_name"],
-                    primary_category=row["primary_category"], categories_json=json.dumps(row["categories"]),
-                    stars=int(row["stars"]), stars_per_day=float(row["stars_per_day"]),
-                    days_since_push=float(row["days_since_push"]), language=row["language"],
-                    license_spdx=row["license_spdx"], has_readme=bool(row["has_readme"]),
-                    readme_chars=int(row["readme_chars"]), registry_source_count=int(row["registry_source_count"]),
-                    has_official_listing=bool(row["has_official_listing"]), total_listings=int(row["total_listings"]),
-                    total_downloads=int(row["total_downloads"]), total_tools=int(row["total_tools"]),
-                    total_remotes=int(row["total_remotes"]), sources_json=json.dumps(row["sources"]),
-                    glama_urls_json=json.dumps(row["glama_urls"]), ecosystem_score=float(row["ecosystem_score"]),
-                    discovery_source=row["discovery_source"], built_at=utcnow(),
-                )
-            )
+        session.add_all(gold_objects)
         session.commit()
 
+    create_analytical_views()
+    dq_report = run_data_quality_gates(gold_df)
+
+    # Record run telemetry in BronzePipelineRun
+    finished = utcnow()
+    approved_topics_n = sum(1 for t in topic_rows if t.get("status") == "keep")
+    with Session(engine) as session:
+        session.add(
+            BronzePipelineRun(
+                run_id=run_id,
+                runtime=runtime_name,
+                started_at=started,
+                finished_at=finished,
+                duration_s=round((finished - started).total_seconds(), 2),
+                status="success" if dq_report["passed"] else "partial",
+                repos_total=int(gold_df.height),
+                listings_total=len(reg_rows),
+                topics_approved=approved_topics_n,
+                readmes_cached=len(rm_full_rows),
+                dq_passed=bool(dq_report["passed"]),
+                notes_json=json.dumps(dq_report["source_coverage"]),
+            )
+        )
+        session.commit()
+
+    # Build Gap Mart + Downstream README Parquet Corpus
     gap_mart_df = (
         reg_agg.join(gh_clean.select(["full_name_lower"]), left_on="github_full_name_lower", right_on="full_name_lower", how="anti")
         .with_columns((pl.lit("https://github.com/") + pl.col("github_full_name_lower")).alias("github_url"))
@@ -199,16 +287,35 @@ def build_gold_marts() -> pl.DataFrame:
     gap_mart_df.write_parquet(WORK_DIR / "gold_registry_gap_mart.parquet")
     if topic_rows:
         pl.DataFrame(topic_rows).write_parquet(WORK_DIR / "gold_topic_governance_mart.parquet")
+    if rm_full_rows:
+        pl.DataFrame(rm_full_rows).join(
+            gold_df.select(["id", "full_name", "primary_category", "stars", "ecosystem_score"]),
+            left_on="repo_id", right_on="id", how="inner",
+        ).sort("ecosystem_score", descending=True).write_parquet(WORK_DIR / "silver_repo_readmes.parquet")
 
     list_cols = ["categories", "sources", "listing_types", "glama_urls", "all_listing_urls", "monorepo_subpaths"]
     gold_df.with_columns([pl.col(c).list.join(" | ") for c in list_cols if c in gold_df.columns]).write_csv(
         WORK_DIR / "gold_agent_repo_mart.csv"
     )
 
+    manifest = {
+        "schema_version": "1.0.0",
+        "alembic_revision": "0001_medallion",
+        "run_id": run_id,
+        "runtime": runtime_name,
+        "built_at": finished.isoformat(),
+        "attribution": "MCP directory data includes records from Glama (https://glama.ai); canonical glama_url links are preserved per the Glama API Data License.",
+        "data_quality": dq_report,
+    }
+    (WORK_DIR / "gold_manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+
     finalize_sqlite_for_export()
+    close_all_clients()
+
     logger.success(
         f"Gold marts exported to {WORK_DIR} -> {gold_df.height:,} repos "
-        f"(READMEs={gold_df.filter(pl.col('has_readme')).height:,}, "
+        f"(Active90d={gold_df.filter(pl.col('is_active_90d')).height:,}, "
+        f"READMEs={gold_df.filter(pl.col('has_readme')).height:,}, "
         f"Official={gold_df.filter(pl.col('has_official_listing')).height:,}, "
         f"Gap={gap_mart_df.height:,})"
     )

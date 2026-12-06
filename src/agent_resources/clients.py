@@ -251,8 +251,9 @@ def skills_sh_search(query: str, limit: int = 100) -> dict:
     return resp.json()
 
 
+@retry(retry=retry_if_exception(_is_registry_retryable), wait=WaitStandardRateLimit(), stop=stop_after_attempt(4), before_sleep=_log_retry, reraise=True)
 def stealth_get_text(url: str) -> str:
-    """Tier-2 TLS/HTTP2 browser-impersonated fetch via curl_cffi, with httpx fallback."""
+    """Tier-2 TLS/HTTP2 browser-impersonated fetch via curl_cffi (with retries), falling back to httpx."""
     try:
         from curl_cffi import requests as cffi_requests
         resp = cffi_requests.get(url, impersonate="chrome", timeout=30)
@@ -262,6 +263,14 @@ def stealth_get_text(url: str) -> str:
         resp = get_http_client("raw", "https://mcp.so", PUBLIC_JSON_HEADERS).get(url)
         resp.raise_for_status()
         return resp.text
+
+
+def close_all_clients() -> None:
+    """Gracefully close all pooled httpx clients."""
+    for c in _CLIENTS.values():
+        if not c.is_closed:
+            c.close()
+    _CLIENTS.clear()
 
 
 async def _crawlee_camoufox_async(urls: list[str]) -> dict[str, str]:

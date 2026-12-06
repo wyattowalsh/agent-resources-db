@@ -64,15 +64,16 @@ Self-contained **Bronze -> Silver -> Gold** pipeline built on **httpx**, **logur
     code_cell(
         "7. Run Full End-to-End Pipeline",
         """
+run_started = utcnow()
 run_github_discovery_and_pruning(pages_per_seed=2, top_candidates=80, harvest_top_k=25, min_stars=25)
 run_mcp_registries(official_max_pages=50, glama_max_pages=50, pulsemcp_max_pages=50)
 run_directories_and_skills(mcpso_max_urls=2000)
 run_backfill_and_readmes(backfill_top_n=250, readme_top_n=150)
-gold_df = build_gold_marts()
+gold_df = build_gold_marts(run_started_at=run_started)
 
 print(gold_df.group_by("primary_category").len().sort("len", descending=True))
 gold_df.select(
-    ["full_name", "primary_category", "stars", "stars_per_day", "registry_source_count", "has_official_listing", "total_downloads", "has_readme", "ecosystem_score"]
+    ["full_name", "primary_category", "stars", "stars_per_day", "fork_ratio", "is_active_90d", "registry_source_count", "has_official_listing", "total_downloads", "has_readme", "ecosystem_score"]
 ).head(25)
 """,
     ),

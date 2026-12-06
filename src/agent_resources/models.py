@@ -50,6 +50,23 @@ class BronzeFetchLog(SQLModel, table=True):
     fetched_at: datetime = Field(default_factory=utcnow)
 
 
+class BronzePipelineRun(SQLModel, table=True):
+    """Execution telemetry for unattended scheduled Kaggle runs."""
+    __tablename__ = "bronze_pipeline_run"
+    run_id: str = Field(primary_key=True)
+    runtime: str = ""
+    started_at: datetime = Field(default_factory=utcnow)
+    finished_at: datetime | None = None
+    duration_s: float = 0.0
+    status: str = "running"  # running | success | partial | failed
+    repos_total: int = 0
+    listings_total: int = 0
+    topics_approved: int = 0
+    readmes_cached: int = 0
+    dq_passed: bool = False
+    notes_json: str = "{}"
+
+
 # --- SILVER LAYER ---
 class SilverTopic(SQLModel, table=True):
     __tablename__ = "silver_topic"
@@ -148,9 +165,13 @@ class GoldAgentRepoMart(SQLModel, table=True):
     categories_json: str = "[]"
     stars: int = Field(default=0, index=True)
     stars_per_day: float = 0.0
+    fork_ratio: float = 0.0
+    age_days: float = -1.0
     days_since_push: float = -1.0
+    is_active_90d: bool = Field(default=False, index=True)
     language: str = ""
     license_spdx: str = ""
+    has_license: bool = False
     has_readme: bool = False
     readme_chars: int = 0
     registry_source_count: int = Field(default=0, index=True)
@@ -221,8 +242,57 @@ def init_and_upgrade_alembic() -> AlembicConfig:
             command.stamp(cfg, baseline_rev)
     command.upgrade(cfg, "head")
     SQLModel.metadata.create_all(engine)
+    create_analytical_views()
     logger.success(f"Alembic at head ({baseline_rev}) on {DB_PATH.name} -> {sorted(inspect(engine).get_table_names())}")
     return cfg
+
+
+def create_analytical_views() -> None:
+    """Create composite indexes and ready-to-query SQL views for downstream Kaggle analysts."""
+    ddl = [
+        "CREATE INDEX IF NOT EXISTS ix_reg_src_repo ON silver_registry_listing (source, github_full_name_lower);",
+        "CREATE INDEX IF NOT EXISTS ix_gold_cat_score ON gold_agent_repo_mart (primary_category, ecosystem_score DESC);",
+        """CREATE VIEW IF NOT EXISTS v_top_agent_repos AS
+           SELECT full_name, primary_category, stars, stars_per_day, fork_ratio, days_since_push,
+                  is_active_90d, language, license_spdx, registry_source_count, has_official_listing,
+                  total_downloads, has_readme, ecosystem_score, discovery_source
+           FROM gold_agent_repo_mart
+           ORDER BY ecosystem_score DESC, stars DESC;""",
+        """CREATE VIEW IF NOT EXISTS v_category_summary AS
+           SELECT primary_category,
+                  COUNT(*) AS repo_count,
+                  SUM(CASE WHEN has_official_listing THEN 1 ELSE 0 END) AS official_repos,
+                  SUM(CASE WHEN is_active_90d THEN 1 ELSE 0 END) AS active_90d_repos,
+                  ROUND(AVG(stars), 1) AS avg_stars,
+                  MAX(stars) AS max_stars,
+                  SUM(total_downloads) AS total_downloads
+           FROM gold_agent_repo_mart
+           GROUP BY primary_category
+           ORDER BY repo_count DESC;""",
+        """CREATE VIEW IF NOT EXISTS v_source_coverage AS
+           SELECT source, listing_type,
+                  COUNT(*) AS listings,
+                  COUNT(DISTINCT CASE WHEN github_full_name_lower != '' THEN github_full_name_lower END) AS unique_github_repos,
+                  SUM(CASE WHEN is_official THEN 1 ELSE 0 END) AS official_listings,
+                  SUM(downloads) AS total_downloads
+           FROM silver_registry_listing
+           GROUP BY source, listing_type
+           ORDER BY listings DESC;""",
+        """CREATE VIEW IF NOT EXISTS v_glama_attribution AS
+           SELECT g.full_name, g.stars, g.primary_category, g.glama_urls_json
+           FROM gold_agent_repo_mart g
+           WHERE g.glama_urls_json != '[]'
+           ORDER BY g.stars DESC;""",
+        """CREATE VIEW IF NOT EXISTS v_repos_with_readmes AS
+           SELECT g.repo_id, g.full_name, g.primary_category, g.stars, g.ecosystem_score,
+                  r.readme_chars, r.readme_text
+           FROM gold_agent_repo_mart g
+           INNER JOIN silver_repo_readme r ON g.repo_id = r.repo_id
+           ORDER BY g.ecosystem_score DESC;""",
+    ]
+    with engine.begin() as conn:
+        for stmt in ddl:
+            conn.execute(text(stmt))
 
 
 def finalize_sqlite_for_export() -> None:

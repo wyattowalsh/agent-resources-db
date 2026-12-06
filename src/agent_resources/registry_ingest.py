@@ -36,6 +36,8 @@ SKILLS_SH_SEED_QUERIES = [
     "python", "typescript", "react", "nextjs", "rust", "docker", "aws", "sql",
     "git", "test", "review", "debug", "security", "design", "ui", "seo",
     "api", "browser", "playwright", "memory", "rag", "workflow", "deploy",
+    "supabase", "postgres", "stripe", "figma", "pdf", "pptx", "xlsx", "mermaid",
+    "obsidian", "terraform", "k8s", "llm", "eval", "prompt", "github",
 ]
 
 
@@ -242,6 +244,8 @@ def _ingest_github_catalog(
     if not force_refetch and is_cache_fresh(session, ckey, ttl_hours=ttl_hours):
         return 0
     added = 0
+    seen_folders: set[str] = set()
+    seen_slugs: set[str] = set()
 
     for mpath in marketplace_paths:
         manifest = _gh_fetch_json_file(owner_repo, mpath)
@@ -272,15 +276,19 @@ def _ingest_github_catalog(
                     repo_url = f"https://github.com/{src['repo']}"
                 subpath = str(src.get("path") or subpath)
             gh_full, parsed_sub = parse_github_repo_url(repo_url)
+            norm_sub = (subpath or parsed_sub).strip("/")
+            if norm_sub:
+                seen_folders.add(norm_sub.lower())
+            seen_slugs.add(slug.lower())
             session.merge(
                 SilverRegistryListing(
                     source=source_name, external_id=ext_id, listing_type=listing_type,
                     name=slug, title=str(entry.get("displayName") or entry.get("title") or slug),
                     version=str(entry.get("version") or ""),
                     description=str(entry.get("description") or "")[:1000],
-                    canonical_url=f"https://github.com/{owner_repo}/tree/main/{subpath}".rstrip("/"),
+                    canonical_url=f"https://github.com/{owner_repo}/tree/main/{norm_sub}".rstrip("/"),
                     repo_url=repo_url, github_full_name_lower=gh_full or owner_repo.lower(),
-                    repo_subpath=subpath or parsed_sub,
+                    repo_subpath=norm_sub,
                     is_official=is_official, is_deprecated=is_deprecated,
                     attributes_json=json.dumps([mpath, "deprecated_catalog"] if is_deprecated else [mpath]),
                     updated_at=utcnow(),
@@ -295,11 +303,14 @@ def _ingest_github_catalog(
         tree = tree_resp.get("tree", [])
         for node in tree:
             p = node.get("path", "")
-            if p.endswith("SKILL.md") or p.endswith("plugin.json"):
-                folder = str(Path(p).parent)
+            if p.endswith("SKILL.md") or p.endswith("plugin.json") or (owner_repo == "modelcontextprotocol/servers" and p.startswith("src/") and p.endswith("README.md")):
+                folder = str(Path(p).parent).strip("/")
                 if folder.endswith((".claude-plugin", ".codex-plugin")):
-                    folder = str(Path(folder).parent)
+                    folder = str(Path(folder).parent).strip("/")
                 slug = Path(folder).name or owner_repo.split("/")[-1]
+                if folder.lower() in seen_folders or slug.lower() in seen_slugs:
+                    continue
+                seen_folders.add(folder.lower())
                 ext_id = f"{owner_repo}:{folder}"
                 upsert_bronze(session, source_name, ext_id, f"github_tree:{owner_repo}", {"path": p, "sha": node.get("sha")})
                 session.merge(
@@ -340,13 +351,19 @@ def run_directories_and_skills(
         o1 = _ingest_github_catalog(session, "openai_official", "openai/plugins", [".agents/plugins/marketplace.json", ".agents/plugins/api_marketplace.json"], "plugin", True, False, ttl_hours, force_refetch)
         o2 = _ingest_github_catalog(session, "openai_official", "openai/skills", [], "skill", True, True, ttl_hours, force_refetch)
 
+        # 5b) Official MCP Reference Servers Monorepo
+        m_ref = _ingest_github_catalog(
+            session, "official_mcp", "modelcontextprotocol/servers",
+            [], "mcp_server", True, False, ttl_hours, force_refetch,
+        )
+
         # 6) sickn33/agentic-awesome-skills (3,288+ reusable SKILL.md playbooks)
         aas = _ingest_github_catalog(
             session, "agentic_awesome_skills", "sickn33/agentic-awesome-skills",
             ["skills_index.json", "catalog.json", ".claude-plugin/marketplace.json"],
             "skill", False, False, ttl_hours, force_refetch,
         )
-        logger.info(f"GitHub catalogs -> Anthropic={a1+a2} | OpenAI={o1+o2} | sickn33/agentic-awesome-skills={aas}")
+        logger.info(f"GitHub catalogs -> Anthropic={a1+a2} | OpenAI={o1+o2} | MCP-Ref={m_ref} | sickn33={aas}")
 
         # 7) skills.sh (100% credential-free /api/search sweep used by `npx skills find`)
         skills_added = 0
