@@ -1,6 +1,7 @@
 """Agent Resources Medallion Lakehouse package."""
 from __future__ import annotations
 
+from ._version import __version__
 from .models import DataQualityReport, PipelineConfig
 from .pipeline import run_pipeline
 from .plugins import (
@@ -21,8 +22,6 @@ from .plugins import (
     register_taxonomy_rule,
     run_registered_sources,
 )
-
-__version__ = "0.2.1"
 
 __all__ = [
     "__version__",

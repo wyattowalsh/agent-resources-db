@@ -113,7 +113,7 @@ def test_full_offline_pipeline_e2e_with_plugins(tmp_path: Path, monkeypatch: pyt
     monkeypatch.setattr(gh_mod, "gh_get", fake_gh_get)
     monkeypatch.setattr(reg_mod, "gh_get", fake_gh_get)
     monkeypatch.setattr(reg_mod, "gh_get_raw", fake_gh_get_raw)
-    monkeypatch.setattr(reg_mod, "GLAMA_API_KEY", "test-key")
+    monkeypatch.setattr(clients_mod, "GLAMA_API_KEY", "test-key")
     monkeypatch.setattr(reg_mod, "SKILLS_SH_SEED_QUERIES", ["agent"])
 
     # Mock external registries
@@ -247,8 +247,9 @@ def test_full_offline_pipeline_e2e_with_plugins(tmp_path: Path, monkeypatch: pyt
             assert (tmp_path / fname).exists(), f"Missing artifact: {fname}"
 
         manifest = json.loads((tmp_path / "gold_manifest.json").read_text())
+        from agent_resources._version import __version__
         assert manifest["schema_version"] == "2.1.0"
-        assert manifest["package_version"] == "0.2.1"
+        assert manifest["package_version"] == __version__
         assert manifest["data_quality"]["passed"] is True
         assert any(s["name"] == "custom_test_dir" for s in manifest["registered_sources"])
         assert any(m["name"] == "custom_star_flag" for m in manifest["registered_metrics"])

@@ -116,7 +116,7 @@ def test_registry_cursor_extract_and_pipeline_skip_branches(tmp_path: Path, monk
     assert reg_mod._extract_meta({"nested": {"a": 1}, "top": 2}) == {"a": 1, "top": 2}
     assert reg_mod._extract_meta("invalid") == {}  # type: ignore[arg-type]
 
-    monkeypatch.setattr(reg_mod, "GLAMA_API_KEY", None)
+    monkeypatch.setattr(clients_mod, "GLAMA_API_KEY", None)
     assert reg_mod.sync_glama(max_pages=1) == 0
 
     with Session(eng) as sess:

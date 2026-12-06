@@ -2,6 +2,12 @@ __pycache__/
 *.py[cod]
 .venv/
 .env
+.coverage
+coverage.xml
+htmlcov/
+.pytest_cache/
+.ruff_cache/
+agent-resources-out/
 *.db
 *.db-wal
 *.db-shm

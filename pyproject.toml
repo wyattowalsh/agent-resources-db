@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "agent-resources-db"
-version = "0.2.1"
+version = "0.2.2"
 description = "Extensible Medallion Lakehouse (Bronze/Silver/Gold) aggregating AI agent repos, MCP servers, skills, and plugins across 9+ pluggable sources into a scheduled Kaggle Dataset."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -66,7 +66,6 @@ markers = [
 [tool.coverage.run]
 source = ["src/agent_resources"]
 branch = true
-omit = ["src/agent_resources/__main__.py"]
 
 [tool.coverage.report]
 fail_under = 90

@@ -12,9 +12,8 @@ import polars as pl
 from sqlmodel import Session, select
 from tqdm.auto import tqdm
 
+from . import clients as _clients
 from .clients import (
-    ENABLE_CAMOUFOX_FALLBACK,
-    GLAMA_API_KEY,
     PUBLIC_JSON_HEADERS,
     AdaptiveRateController,
     async_http2_map,
@@ -302,7 +301,7 @@ def sync_glama(
     reset_cursors: bool = False,
     **_kw: object,
 ) -> int:
-    if not GLAMA_API_KEY:
+    if not _clients.GLAMA_API_KEY:
         logger.warning("Skipping Glama.ai (GLAMA_API_KEY not set).")
         return 0
     total = 0
@@ -534,7 +533,7 @@ def sync_mcpso(*, mcpso_max_urls: int = 2000, ttl_hours: float = 24.0, force_ref
                         sub_locs = _SITEMAP_LOC_RE.findall(stealth_get_text(sub_url))
                         server_urls.extend(u for u in sub_locs if "/servers/" in u or "/server/" in u)
 
-                if not server_urls and ENABLE_CAMOUFOX_FALLBACK:
+                if not server_urls and _clients.ENABLE_CAMOUFOX_FALLBACK:
                     pages = stealth_browser_fetch(["https://mcp.so/servers"])
                     html = pages.get("https://mcp.so/servers", "")
                     server_urls = [f"https://mcp.so{m}" for m in set(re.findall(r'href="(/server[s]?/[^"]+)"', html))]

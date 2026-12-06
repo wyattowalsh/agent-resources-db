@@ -11,6 +11,7 @@ from sqlalchemy import delete as sa_delete
 from sqlalchemy import text
 from sqlmodel import Session, select
 
+from ._version import __version__
 from .clients import (
     DB_PATH,
     IS_COLAB,
@@ -535,7 +536,7 @@ def build_gold_marts(
 
     manifest = {
         "schema_version": "2.1.0",
-        "package_version": "0.2.1",
+        "package_version": __version__,
         "alembic_revision": "0001_medallion",
         "run_id": run_id,
         "runtime": runtime_name,

@@ -23,6 +23,8 @@ from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponen
 from tenacity.wait import wait_base
 from tqdm.auto import tqdm
 
+from ._version import __version__
+
 T = TypeVar("T")
 
 IS_KAGGLE = Path("/kaggle/working").exists()
@@ -173,16 +175,23 @@ GLAMA_API_KEY: str | None = (os.getenv("GLAMA_API_KEY") or os.getenv("GLAMA_TOKE
 
 
 def resolve_runtime_secrets() -> tuple[str | None, str | None]:
-    """Resolve Kaggle/Colab/env secrets on demand and refresh HTTP headers."""
+    """Resolve Kaggle/Colab/env secrets on demand, refresh HTTP headers, and reset stale clients."""
     global GITHUB_TOKEN, GLAMA_API_KEY
+    changed = False
     if not GITHUB_TOKEN:
-        GITHUB_TOKEN = get_secret(("GITHUB_TOKEN", "GH_TOKEN", "GITHUB_PAT"), "GitHub token")
+        if tok := get_secret(("GITHUB_TOKEN", "GH_TOKEN", "GITHUB_PAT"), "GitHub token"):
+            GITHUB_TOKEN = tok
+            changed = True
     if not GLAMA_API_KEY:
-        GLAMA_API_KEY = get_secret(("GLAMA_API_KEY", "GLAMA_TOKEN", "GLAMA_KEY"), "Glama API key")
+        if key := get_secret(("GLAMA_API_KEY", "GLAMA_TOKEN", "GLAMA_KEY"), "Glama API key"):
+            GLAMA_API_KEY = key
+            changed = True
     if GITHUB_TOKEN:
         GH_HEADERS["Authorization"] = f"Bearer {GITHUB_TOKEN}"
     if GLAMA_API_KEY:
         GLAMA_HEADERS["Authorization"] = f"Bearer {GLAMA_API_KEY}"
+    if changed:
+        close_all_clients()
     return GITHUB_TOKEN, GLAMA_API_KEY
 
 
@@ -448,7 +457,7 @@ GLAMA_HEADERS = {"Accept": "application/json"}
 if GLAMA_API_KEY:
     GLAMA_HEADERS["Authorization"] = f"Bearer {GLAMA_API_KEY}"
 
-PUBLIC_JSON_HEADERS = {"Accept": "application/json", "User-Agent": "agent-resources-medallion/0.2.1"}
+PUBLIC_JSON_HEADERS = {"Accept": "application/json", "User-Agent": f"agent-resources-medallion/{__version__}"}
 
 
 @retry(retry=retry_if_exception(_is_gh_retryable), wait=WaitGitHubRateLimit(), stop=stop_after_attempt(6), before_sleep=_log_retry, reraise=True)

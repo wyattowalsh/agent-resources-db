@@ -25,6 +25,14 @@ from .clients import (
     utcnow,
 )
 
+SQLModel.metadata.naming_convention = {
+    "ix": "ix_%(column_0_label)s",
+    "uq": "uq_%(table_name)s_%(column_0_name)s",
+    "ck": "ck_%(table_name)s_%(constraint_name)s",
+    "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
+    "pk": "pk_%(table_name)s",
+}
+
 DB_URL = f"sqlite:///{DB_PATH}"
 engine = create_engine(DB_URL, echo=False)
 
@@ -307,6 +315,8 @@ def init_and_upgrade_alembic() -> AlembicConfig:
     cfg.set_main_option("script_location", str(ALEMBIC_DIR))
     cfg.set_main_option("sqlalchemy.url", db_url)
 
+    _ensure_missing_columns()
+    SQLModel.metadata.create_all(engine)
     baseline_rev = "0001_medallion"
     if not list(versions_dir.glob(f"{baseline_rev}_*.py")):
         if inspect(engine).has_table("alembic_version"):
@@ -314,10 +324,30 @@ def init_and_upgrade_alembic() -> AlembicConfig:
                 conn.execute(text("DELETE FROM alembic_version;"))
         command.revision(cfg, rev_id=baseline_rev, message="sync_medallion_bronze_silver_gold", autogenerate=True)
     command.upgrade(cfg, "head")
-    SQLModel.metadata.create_all(engine)
     create_analytical_views()
     logger.success(f"Alembic upgraded to head ({baseline_rev}) on {DB_PATH.name} -> {sorted(inspect(engine).get_table_names())}")
     return cfg
+
+
+def _ensure_missing_columns() -> int:
+    """Safely reconcile newly added SQLModel columns onto warm SQLite databases via ALTER TABLE ADD COLUMN."""
+    added = 0
+    insp = inspect(engine)
+    dialect = engine.dialect
+    with engine.begin() as conn:
+        for table_name, table in SQLModel.metadata.tables.items():
+            if not insp.has_table(table_name):
+                continue
+            existing_cols = {c["name"] for c in insp.get_columns(table_name)}
+            for col in table.columns:
+                if col.name in existing_cols:
+                    continue
+                col_type = col.type.compile(dialect=dialect)
+                default_sql = "''" if "CHAR" in col_type.upper() or "TEXT" in col_type.upper() else "0"
+                conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col.name} {col_type} DEFAULT {default_sql};"))
+                logger.info(f"Reconciled schema evolution: ALTER TABLE {table_name} ADD COLUMN {col.name} {col_type}")
+                added += 1
+    return added
 
 
 def create_analytical_views() -> None:

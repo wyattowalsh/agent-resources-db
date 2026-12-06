@@ -86,7 +86,8 @@ from pathlib import Path
 from agent_resources.clients import DB_PATH, WORK_DIR
 
 manifest = json.loads((WORK_DIR / "gold_manifest.json").read_text(encoding="utf-8"))
-print("=== GOLD MANIFEST & DATA QUALITY GATES ===")
+print(f"=== GOLD MANIFEST (pkg={manifest.get('package_version')}, schema={manifest.get('schema_version')}) ===")
+print(f"Registered plugins: {len(manifest.get('registered_sources', []))} sources | {len(manifest.get('registered_metrics', []))} metrics")
 print(json.dumps(manifest["data_quality"], indent=2))
 print("\\n=== PREPARED KAGGLE DATASET ARTIFACTS ===")
 for fname, meta in manifest["artifacts"].items():
