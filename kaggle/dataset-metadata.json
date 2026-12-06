@@ -1,0 +1,18 @@
+{
+  "title": "AI Agent Resources DB (GitHub + MCP + Skills Medallion)",
+  "id": "wyattowalsh/agent-resources-db",
+  "licenses": [
+    {
+      "name": "MIT"
+    }
+  ],
+  "subtitle": "Daily-updated Medallion SQLite + Parquet catalog of AI agent repos, MCP servers, skills, and plugins.",
+  "description": "Continuously refreshed Medallion (Bronze/Silver/Gold) SQLite database and Parquet marts aggregating AI agent GitHub repositories (via a 4-stage topic pruning funnel + Core API gap backfill + README cache) merged with the Official MCP Registry, Glama.ai, PulseMCP, Anthropic Official Directories, OpenAI Official Directories, skills.sh, mcp.so, and sickn33/agentic-awesome-skills. Attribution: MCP directory data includes records from Glama (https://glama.ai) with canonical glama_url links preserved per the Glama API Data License.",
+  "keywords": [
+    "artificial intelligence",
+    "github",
+    "software",
+    "nlp",
+    "developer tools"
+  ]
+}

@@ -1,0 +1,24 @@
+[project]
+name = "agent-resources-db"
+version = "0.1.0"
+description = "Medallion Lakehouse pipeline (Bronze/Silver/Gold) aggregating AI agent repos, skills, plugins, and MCP servers from GitHub + 8 official & community directories into a scheduled Kaggle Dataset."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = [
+    "httpx>=0.28.0",
+    "loguru>=0.7.3",
+    "tenacity>=9.0.0",
+    "tqdm>=4.67.0",
+    "numpy>=2.0.0",
+    "polars>=1.20.0",
+    "sqlmodel>=0.0.24",
+    "alembic>=1.14.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "kaggle>=1.7.0",
+    "ruff>=0.9.0",
+    "pytest>=8.3.0",
+]

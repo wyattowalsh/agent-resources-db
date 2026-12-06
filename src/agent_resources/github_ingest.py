@@ -1,0 +1,427 @@
+"""GitHub topic discovery, 4-stage pruning funnel, repo harvest, gap backfill, and README cache."""
+from __future__ import annotations
+
+import re
+import time
+from datetime import timedelta
+
+import httpx
+import numpy as np
+import polars as pl
+from sqlmodel import Session, select
+from tqdm.auto import tqdm
+
+from .clients import gh_get, gh_get_raw, logger, payload_sha256, utcnow
+from .models import (
+    BronzeFetchLog,
+    SilverRegistryListing,
+    SilverRepo,
+    SilverRepoReadme,
+    SilverRepoTopic,
+    SilverTopic,
+    engine,
+    upsert_silver_repo,
+)
+
+SEED_QUERIES = [
+    "ai-agent", "agent-skill", "agent-plugin", "agent-harness", "agent-memory",
+    "agent-framework", "agent-orchestration", "mcp", "model-context-protocol",
+    "a2a", "claude-code", "coding-agent", "computer-use", "browser-agent",
+]
+SEED_TOPICS = [
+    "ai-agents", "agent-skills", "agent-plugins", "agent-harness", "harness-engineering",
+    "mcp", "mcp-server", "a2a-protocol", "claude-code", "claude-skills",
+    "claude-code-plugin", "coding-agents", "computer-use", "browser-agent", "agent-memory",
+]
+
+EXCLUDED_TOPICS = {
+    "python", "python3", "typescript", "javascript", "nodejs", "rust", "go", "golang",
+    "java", "kotlin", "swift", "cpp", "c", "csharp", "ruby", "php", "elixir", "shell",
+    "bash", "html", "css", "sql", "wasm", "webassembly",
+    "open-source", "opensource", "self-hosted", "local-first", "cli", "api", "sdk",
+    "framework", "library", "boilerplate", "template", "starter", "docker", "kubernetes",
+    "linux", "macos", "windows", "web", "frontend", "backend", "fullstack", "devtools",
+    "developer-tools", "productivity", "automation", "workflow", "workflow-automation",
+    "awesome", "awesome-list", "awesome-lists", "awesome-resources", "tutorial", "tutorials",
+    "documentation", "react", "nextjs", "vue", "svelte", "electron", "fastapi", "flask",
+    "django", "sqlite", "postgresql", "redis", "mongodb", "playwright", "puppeteer",
+    "web-scraping", "chrome", "chrome-extension", "vscode", "vscode-extension", "obsidian",
+    "telegram", "telegram-bot", "discord", "discord-bot", "slack", "whatsapp", "bot",
+    "ai", "artificial-intelligence", "machine-learning", "deep-learning", "ml", "nlp",
+    "data-science", "llm", "llms", "large-language-models", "generative-ai", "genai",
+    "openai", "anthropic", "claude", "gemini", "chatgpt", "gpt", "ollama", "deepseek",
+    "qwen", "llama", "mistral", "huggingface", "rag", "retrieval-augmented-generation",
+    "vector-database", "embeddings", "prompt-engineering", "chatbot", "multimodal",
+    "vision", "ocr", "voice", "tts", "stt", "mlops", "llmops", "vibe-coding",
+}
+
+CORE_ALLOWLIST = {
+    "ai-agents", "ai-agent", "agentic-ai", "autonomous-agents", "multi-agent",
+    "multi-agent-systems", "llm-agents", "agent-skills", "agent-plugins",
+    "agent-harness", "harness-engineering", "agent-framework", "agent-memory",
+    "agent-orchestration", "mcp", "model-context-protocol", "mcp-server", "mcp-client",
+    "a2a", "a2a-protocol", "agent2agent", "claude-code", "claude-skills",
+    "claude-code-skills", "claude-code-plugin", "claude-code-plugins", "codex-skills",
+    "codex-plugin", "cursor-rules", "cursor-skills", "gemini-cli-skills",
+    "coding-agents", "coding-agent", "ai-coding-agent", "computer-use",
+    "computer-use-agent", "browser-agent", "browser-use", "subagents",
+    "context-engineering", "agentic-rag", "openclaw", "openclaw-skills",
+    "claude-agent-sdk", "skill-md",
+}
+
+AGENT_LEXICON_RE = re.compile(
+    r"(agent|skill|plugin|harness|mcp|model-context-protocol|a2a|agent2agent|"
+    r"subagent|tool-use|function-call|computer-use|browser-use|gui-agent|"
+    r"claude-code|codex|cursor-rules|cursor-skills|openclaw|opencode|hermes|"
+    r"gemini-cli|context-eng|orchestr|long-horizon|spec-driven|loop-eng|"
+    r"guardrail|agentic|cowork|pi-coding)",
+    re.IGNORECASE,
+)
+
+
+def minmax(arr: np.ndarray) -> np.ndarray:
+    if arr.size == 0:
+        return arr
+    span = arr.max() - arr.min()
+    return np.zeros_like(arr) if span == 0 else (arr - arr.min()) / span
+
+
+def get_github_delays() -> tuple[float, float]:
+    rl = gh_get("/rate_limit")["resources"]
+    search_delay = 62.0 / max(rl["search"]["limit"], 1)
+    core_delay = 0.25 if rl["core"]["limit"] >= 1000 else 1.5
+    logger.info(
+        f"GitHub Search={rl['search']['remaining']}/{rl['search']['limit']} ({search_delay:.2f}s) | "
+        f"Core={rl['core']['remaining']}/{rl['core']['limit']} ({core_delay:.2f}s)"
+    )
+    return search_delay, core_delay
+
+
+def run_github_discovery_and_pruning(
+    pages_per_seed: int = 2,
+    top_candidates: int = 80,
+    harvest_top_k: int = 25,
+    min_stars: int = 25,
+    force_refetch: bool = False,
+) -> None:
+    search_delay, _ = get_github_delays()
+
+    with Session(engine) as session:
+        known_topics = set(session.exec(select(SilverTopic.name)).all())
+
+        for q in tqdm(SEED_QUERIES, desc="GitHub /search/topics"):
+            for page in range(1, pages_per_seed + 1):
+                ckey = f"gh:topics:{q}:p{page}"
+                if not force_refetch and session.get(BronzeFetchLog, ckey):
+                    continue
+                data = gh_get("/search/topics", params={"q": q, "per_page": 100, "page": page})
+                items = data.get("items", [])
+                for item in items:
+                    name = item["name"].strip().lower()
+                    score = float(item.get("score") or 0.0)
+                    ex = session.get(SilverTopic, name)
+                    if ex is None:
+                        session.add(
+                            SilverTopic(
+                                name=name,
+                                display_name=item.get("display_name") or "",
+                                featured=bool(item.get("featured", False)),
+                                curated=bool(item.get("curated", False)),
+                                search_score=score,
+                                description=item.get("short_description") or "",
+                                matched_query=q,
+                            )
+                        )
+                        known_topics.add(name)
+                    elif score > ex.search_score:
+                        ex.search_score, ex.matched_query, ex.updated_at = score, q, utcnow()
+                session.merge(
+                    BronzeFetchLog(
+                        cache_key=ckey, source="github", endpoint="/search/topics",
+                        item_count=len(items), incomplete_results=bool(data.get("incomplete_results", False)),
+                    )
+                )
+                session.commit()
+                time.sleep(search_delay)
+                if len(items) < 100:
+                    break
+
+        for seed in tqdm(SEED_TOPICS, desc="GitHub co-occurrence"):
+            source_tag = f"seed:{seed}"
+            for page in range(1, pages_per_seed + 1):
+                ckey = f"gh:repos_seed:{seed}:p{page}"
+                if not force_refetch and session.get(BronzeFetchLog, ckey):
+                    continue
+                data = gh_get(
+                    "/search/repositories",
+                    params={
+                        "q": f"topic:{seed} archived:false fork:false",
+                        "sort": "stars", "order": "desc", "per_page": 100, "page": page,
+                    },
+                )
+                items = data.get("items", [])
+                for raw in items:
+                    rid = upsert_silver_repo(session, raw, discovery_source="github_topic")
+                    for raw_tag in raw.get("topics") or []:
+                        tag = raw_tag.strip().lower()
+                        if not tag:
+                            continue
+                        if tag not in known_topics:
+                            session.add(SilverTopic(name=tag))
+                            known_topics.add(tag)
+                        if session.get(SilverRepoTopic, (rid, tag, source_tag)) is None:
+                            session.add(SilverRepoTopic(repo_id=rid, topic_name=tag, source=source_tag))
+                session.merge(
+                    BronzeFetchLog(
+                        cache_key=ckey, source="github", endpoint="/search/repositories",
+                        item_count=len(items), incomplete_results=bool(data.get("incomplete_results", False)),
+                    )
+                )
+                session.commit()
+                time.sleep(search_delay)
+                if len(items) < 100:
+                    break
+
+        # 4-Stage Topic Pruning Funnel
+        recent_cutoff = (utcnow() - timedelta(days=180)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        topics_df = pl.DataFrame([t.model_dump() for t in session.exec(select(SilverTopic)).all()])
+        repos_df = pl.DataFrame([r.model_dump() for r in session.exec(select(SilverRepo)).all()]).with_columns(
+            (pl.col("pushed_at") >= recent_cutoff).alias("is_recent")
+        )
+        edges_df = pl.DataFrame(
+            [e.model_dump() for e in session.exec(select(SilverRepoTopic).where(SilverRepoTopic.source.like("seed:%"))).all()]
+        )
+
+        cooccur_df = (
+            edges_df.join(repos_df.select(["id", "stars", "is_recent"]), left_on="repo_id", right_on="id", how="left")
+            .group_by("topic_name")
+            .agg(
+                pl.col("repo_id").n_unique().alias("cooccurrence_count"),
+                pl.col("source").n_unique().alias("seed_breadth"),
+                pl.col("stars").median().fill_null(0.0).alias("median_stars"),
+                pl.col("is_recent").mean().fill_null(0.0).alias("recent_repo_share"),
+                pl.col("stars").implode().alias("_stars_list"),
+            )
+            .rename({"topic_name": "name"})
+        )
+
+        log_stars = np.array(
+            [float(np.sum(np.log1p(np.asarray(s or [], dtype=np.float64)))) for s in cooccur_df["_stars_list"].to_list()],
+            dtype=np.float64,
+        )
+        sig = np.round(
+            0.40 * minmax(np.log1p(cooccur_df["cooccurrence_count"].to_numpy().astype(np.float64)))
+            + 0.25 * minmax(cooccur_df["seed_breadth"].to_numpy().astype(np.float64))
+            + 0.20 * minmax(np.log1p(log_stars))
+            + 0.15 * cooccur_df["recent_repo_share"].to_numpy().astype(np.float64),
+            4,
+        )
+        scored = topics_df.select(["name", "description"]).join(
+            cooccur_df.drop("_stars_list").with_columns(
+                pl.Series("total_log_stars", np.round(log_stars, 2)),
+                pl.Series("signal_score", sig),
+            ),
+            on="name", how="left",
+        ).with_columns(
+            pl.col("cooccurrence_count").fill_null(0), pl.col("seed_breadth").fill_null(0),
+            pl.col("median_stars").fill_null(0.0), pl.col("total_log_stars").fill_null(0.0),
+            pl.col("recent_repo_share").fill_null(0.0), pl.col("signal_score").fill_null(0.0),
+        )
+
+        for row in scored.iter_rows(named=True):
+            t = session.get(SilverTopic, row["name"])
+            if t is None:
+                continue
+            lex = bool(AGENT_LEXICON_RE.search(t.name) or AGENT_LEXICON_RE.search(row["description"] or ""))
+            t.cooccurrence_count, t.seed_breadth = int(row["cooccurrence_count"]), int(row["seed_breadth"])
+            t.median_stars, t.total_log_stars = float(row["median_stars"]), float(row["total_log_stars"])
+            t.recent_repo_share, t.signal_score, t.lexicon_match = float(row["recent_repo_share"]), float(row["signal_score"]), lex
+            if t.name in EXCLUDED_TOPICS and t.name not in CORE_ALLOWLIST:
+                t.status, t.prune_reason = "pruned", "blocklist:generic_or_broad"
+            elif t.name in CORE_ALLOWLIST:
+                t.status, t.prune_reason = "candidate", ""
+            elif t.cooccurrence_count < 2 and not lex:
+                t.status, t.prune_reason = "pruned", "low_signal:single_hit_non_lexicon"
+            else:
+                t.status, t.prune_reason = "candidate", ""
+            t.updated_at = utcnow()
+        session.commit()
+
+        candidates = session.exec(select(SilverTopic).where(SilverTopic.status == "candidate")).all()
+        candidates.sort(key=lambda t: (t.name in CORE_ALLOWLIST, t.lexicon_match, t.signal_score, t.cooccurrence_count), reverse=True)
+        selected = candidates[:top_candidates]
+        for name in tqdm([t.name for t in selected if t.repo_count is None], desc="Profiling topic counts"):
+            data = gh_get("/search/repositories", params={"q": f"topic:{name} archived:false fork:false", "per_page": 1})
+            t = session.get(SilverTopic, name)
+            if t is not None:
+                rc = int(data.get("total_count", 0))
+                t.repo_count = rc
+                t.smoothed_precision = round(t.cooccurrence_count / (rc + 50.0), 5)
+                t.log_lift = round(float(np.log((t.cooccurrence_count + 1.0) / (rc + 50.0))), 3)
+                t.updated_at = utcnow()
+                session.commit()
+            time.sleep(search_delay)
+
+        borderline = []
+        for t in selected:
+            t = session.get(SilverTopic, t.name)
+            if t is None or t.repo_count is None:
+                continue
+            if t.name in CORE_ALLOWLIST:
+                t.status, t.prune_reason = "keep", ""
+            elif t.repo_count < 15:
+                t.status, t.prune_reason = "pruned", "too_small:<15_repos"
+            elif t.repo_count > 60_000:
+                t.status, t.prune_reason = "pruned", "too_broad:>60000_repos"
+            elif (t.smoothed_precision or 0.0) < 0.008 and not t.lexicon_match:
+                t.status, t.prune_reason = "pruned", "low_specificity:non_lexicon"
+            elif t.lexicon_match and (t.smoothed_precision or 0.0) >= 0.008:
+                t.status, t.prune_reason = "keep", ""
+            else:
+                t.status, t.prune_reason = "review", "borderline:needs_sample_audit"
+                borderline.append(t.name)
+        session.commit()
+
+        for name in tqdm([n for n in borderline[:20] if session.get(SilverTopic, n).sample_agent_precision is None], desc="Sample-auditing borderline"):
+            items = gh_get(
+                "/search/repositories",
+                params={"q": f"topic:{name} archived:false fork:false", "sort": "stars", "order": "desc", "per_page": 10},
+            ).get("items", [])
+            prec = (
+                sum(
+                    1
+                    for r in items
+                    if ({x.lower() for x in (r.get("topics") or [])} & CORE_ALLOWLIST)
+                    or AGENT_LEXICON_RE.search(r.get("description") or "")
+                )
+                / len(items)
+                if items
+                else 0.0
+            )
+            t = session.get(SilverTopic, name)
+            if t is not None:
+                t.sample_agent_precision = round(prec, 3)
+                t.status, t.prune_reason = ("keep", "") if prec >= 0.40 else ("pruned", f"failed_sample_audit:{prec:.0%}")
+                session.commit()
+            time.sleep(search_delay)
+
+        approved = sorted(
+            session.exec(select(SilverTopic).where(SilverTopic.status == "keep")).all(),
+            key=lambda t: (t.signal_score, t.cooccurrence_count), reverse=True,
+        )
+        for t in tqdm(approved[:harvest_top_k], desc="Harvesting top GitHub repos"):
+            ckey = f"gh:harvest:{t.name}:stars>={min_stars}:p1"
+            if session.get(BronzeFetchLog, ckey):
+                continue
+            items = gh_get(
+                "/search/repositories",
+                params={
+                    "q": f"topic:{t.name} stars:>={min_stars} archived:false fork:false",
+                    "sort": "stars", "order": "desc", "per_page": 100, "page": 1,
+                },
+            ).get("items", [])
+            for raw in items:
+                rid = upsert_silver_repo(session, raw, discovery_source="github_topic")
+                for raw_tag in raw.get("topics") or []:
+                    tag = raw_tag.strip().lower()
+                    if tag and tag not in known_topics:
+                        session.add(SilverTopic(name=tag))
+                        known_topics.add(tag)
+                    if tag and session.get(SilverRepoTopic, (rid, tag, f"harvest:{t.name}")) is None:
+                        session.add(SilverRepoTopic(repo_id=rid, topic_name=tag, source=f"harvest:{t.name}"))
+            session.merge(BronzeFetchLog(cache_key=ckey, source="github", endpoint="/search/repositories", item_count=len(items)))
+            session.commit()
+            time.sleep(search_delay)
+
+    logger.success(f"GitHub discovery, 4-stage pruning & harvest complete ({len(approved)} approved topics).")
+
+
+def run_backfill_and_readmes(backfill_top_n: int = 250, readme_top_n: int = 150) -> None:
+    _, core_delay = get_github_delays()
+    with Session(engine) as session:
+        existing_gh = set(session.exec(select(SilverRepo.full_name_lower)).all())
+        reg_rows = [r.model_dump() for r in session.exec(select(SilverRegistryListing)).all()]
+
+        gap_list = (
+            pl.DataFrame(reg_rows)
+            .filter(pl.col("github_full_name_lower") != "")
+            .group_by("github_full_name_lower")
+            .agg(
+                pl.col("source").n_unique().alias("source_cnt"),
+                pl.col("is_official").any().alias("has_official"),
+                pl.col("registry_stars").max().alias("max_stars"),
+                pl.col("downloads").sum().alias("total_dl"),
+            )
+            .filter(~pl.col("github_full_name_lower").is_in(list(existing_gh)))
+            .sort(["has_official", "source_cnt", "max_stars", "total_dl"], descending=True)["github_full_name_lower"]
+            .to_list()
+            if reg_rows
+            else []
+        )
+
+        to_backfill = [
+            f for f in gap_list
+            if session.get(BronzeFetchLog, f"gh:backfill:{f}") is None
+        ][:backfill_top_n]
+
+        known_topics = set(session.exec(select(SilverTopic.name)).all())
+        ok_n, skip_n = 0, 0
+        for full_lower in tqdm(to_backfill, desc="Backfilling gap repos (Core API)"):
+            ckey = f"gh:backfill:{full_lower}"
+            try:
+                raw = gh_get(f"/repos/{full_lower}")
+                rid = upsert_silver_repo(session, raw, discovery_source="registry_backfill")
+                for raw_tag in raw.get("topics") or []:
+                    tag = raw_tag.strip().lower()
+                    if tag and tag not in known_topics:
+                        session.add(SilverTopic(name=tag))
+                        known_topics.add(tag)
+                    if tag and session.get(SilverRepoTopic, (rid, tag, "registry_backfill")) is None:
+                        session.add(SilverRepoTopic(repo_id=rid, topic_name=tag, source="registry_backfill"))
+                session.merge(BronzeFetchLog(cache_key=ckey, source="github", endpoint="/repos/{owner}/{repo}", http_status=200, item_count=1))
+                ok_n += 1
+            except httpx.HTTPStatusError as e:
+                if e.response.status_code in (404, 410, 451):
+                    session.merge(BronzeFetchLog(cache_key=ckey, source="github", endpoint="/repos/{owner}/{repo}", http_status=e.response.status_code, item_count=0))
+                    skip_n += 1
+                else:
+                    raise
+            session.commit()
+            time.sleep(core_delay)
+
+        top_repos = sorted(
+            session.exec(select(SilverRepo).where((SilverRepo.is_archived == False) & (SilverRepo.is_fork == False))).all(),  # noqa: E712
+            key=lambda r: r.stars, reverse=True,
+        )
+        cached_rm = set(session.exec(select(SilverRepoReadme.repo_id)).all())
+        rm_targets = [
+            r for r in top_repos[:readme_top_n]
+            if r.id not in cached_rm and session.get(BronzeFetchLog, f"gh:readme:{r.id}") is None
+        ]
+
+        rm_ok, rm_skip = 0, 0
+        for r in tqdm(rm_targets, desc="Caching top READMEs (Core API)"):
+            ckey = f"gh:readme:{r.id}"
+            try:
+                md_text = gh_get_raw(f"/repos/{r.full_name}/readme")
+                session.merge(
+                    SilverRepoReadme(
+                        repo_id=r.id,
+                        readme_sha=payload_sha256(md_text)[:16],
+                        readme_chars=len(md_text),
+                        readme_text=md_text,
+                        fetched_at=utcnow(),
+                    )
+                )
+                session.merge(BronzeFetchLog(cache_key=ckey, source="github", endpoint="/repos/{owner}/{repo}/readme", http_status=200, item_count=1))
+                rm_ok += 1
+            except httpx.HTTPStatusError as e:
+                if e.response.status_code in (404, 410, 451):
+                    session.merge(BronzeFetchLog(cache_key=ckey, source="github", endpoint="/repos/{owner}/{repo}/readme", http_status=e.response.status_code, item_count=0))
+                    rm_skip += 1
+                else:
+                    raise
+            session.commit()
+            time.sleep(core_delay)
+
+    logger.success(f"Backfill: +{ok_n} repos ({skip_n} 404s) | READMEs: +{rm_ok} cached ({rm_skip} missing)")
