@@ -96,6 +96,46 @@ def minmax(arr: np.ndarray) -> np.ndarray:
     return np.zeros_like(arr) if span == 0 else (arr - arr.min()) / span
 
 
+def robust_minmax(arr: np.ndarray, low_q: float = 0.01, high_q: float = 0.99) -> np.ndarray:
+    """Winsorized [low_q, high_q] min-max scaling preventing extreme mega-outliers from compressing [0, 1] scores."""
+    if arr.size < 10:
+        return minmax(arr)
+    lo, hi = float(np.quantile(arr, low_q)), float(np.quantile(arr, high_q))
+    if hi <= lo:
+        return minmax(arr)
+    clipped = np.clip(arr, lo, hi)
+    return (clipped - lo) / (hi - lo)
+
+
+def wilson_lower_bound(successes: int, n: int, z: float = 1.645) -> float:
+    """One-sided Wilson score lower confidence bound (default z=1.645 ~ 95% one-sided / 90% two-sided)."""
+    if n <= 0 or successes <= 0:
+        return 0.0
+    p = min(max(successes / n, 0.0), 1.0)
+    z2 = z * z
+    denom = 1.0 + z2 / n
+    center = p + z2 / (2.0 * n)
+    margin = z * float(np.sqrt((p * (1.0 - p) + z2 / (4.0 * n)) / n))
+    return round(max(0.0, (center - margin) / denom), 4)
+
+
+def compute_adaptive_topic_bounds(repo_counts: list[int], precisions: list[float]) -> tuple[int, int, float]:
+    """Derive statistically grounded topic pruning bounds (floor, log-Tukey upper fence, Q25 precision floor)."""
+    valid_counts = np.asarray([c for c in repo_counts if c > 0], dtype=np.float64)
+    if valid_counts.size >= 8:
+        min_repos = int(np.clip(np.quantile(valid_counts, 0.05), 10, 50))
+        log_c = np.log1p(valid_counts)
+        q25, q75 = float(np.quantile(log_c, 0.25)), float(np.quantile(log_c, 0.75))
+        iqr = max(q75 - q25, 0.5)
+        max_repos = int(np.clip(np.expm1(q75 + 1.5 * iqr), 25_000, 150_000))
+    else:
+        min_repos, max_repos = 15, 60_000
+
+    valid_precs = np.asarray([p for p in precisions if p > 0.0], dtype=np.float64)
+    min_prec = float(np.clip(np.quantile(valid_precs, 0.25), 0.005, 0.02)) if valid_precs.size >= 8 else 0.008
+    return min_repos, max_repos, round(min_prec, 5)
+
+
 def get_github_delays() -> tuple[float, float]:
     rl = gh_get("/rate_limit")["resources"]
     search_delay = 62.0 / max(rl["search"]["limit"], 1)
@@ -285,20 +325,26 @@ def run_github_discovery_and_pruning(
                 session.commit()
             time.sleep(search_delay)
 
+        profiled = [session.get(SilverTopic, t.name) for t in selected]
+        profiled_valid = [t for t in profiled if t is not None and t.repo_count is not None]
+        min_repos, max_repos, min_prec = compute_adaptive_topic_bounds(
+            [int(t.repo_count or 0) for t in profiled_valid],
+            [float(t.smoothed_precision or 0.0) for t in profiled_valid],
+        )
+        logger.info(f"Adaptive topic bounds -> min_repos={min_repos:,}, max_repos={max_repos:,}, min_precision={min_prec:.4f}")
+
         borderline = []
-        for t in selected:
-            t = session.get(SilverTopic, t.name)
-            if t is None or t.repo_count is None:
-                continue
+        for t in profiled_valid:
+            rc = int(t.repo_count or 0)
             if t.name in CORE_ALLOWLIST:
                 t.status, t.prune_reason = "keep", ""
-            elif t.repo_count < 15:
-                t.status, t.prune_reason = "pruned", "too_small:<15_repos"
-            elif t.repo_count > 60_000:
-                t.status, t.prune_reason = "pruned", "too_broad:>60000_repos"
-            elif (t.smoothed_precision or 0.0) < 0.008 and not t.lexicon_match:
-                t.status, t.prune_reason = "pruned", "low_specificity:non_lexicon"
-            elif t.lexicon_match and (t.smoothed_precision or 0.0) >= 0.008:
+            elif rc < min_repos:
+                t.status, t.prune_reason = "pruned", f"too_small:<{min_repos}_repos"
+            elif rc > max_repos:
+                t.status, t.prune_reason = "pruned", f"too_broad:>{max_repos}_repos"
+            elif (t.smoothed_precision or 0.0) < min_prec and not t.lexicon_match:
+                t.status, t.prune_reason = "pruned", f"low_specificity:<{min_prec:.4f}_non_lexicon"
+            elif t.lexicon_match and (t.smoothed_precision or 0.0) >= min_prec:
                 t.status, t.prune_reason = "keep", ""
             else:
                 t.status, t.prune_reason = "review", "borderline:needs_sample_audit"
@@ -313,21 +359,20 @@ def run_github_discovery_and_pruning(
                 "/search/repositories",
                 params={"q": f"topic:{name} archived:false fork:false", "sort": "stars", "order": "desc", "per_page": 10},
             ).get("items", [])
-            prec = (
-                sum(
-                    1
-                    for r in items
-                    if ({x.lower() for x in (r.get("topics") or [])} & CORE_ALLOWLIST)
-                    or AGENT_LEXICON_RE.search(r.get("description") or "")
-                )
-                / len(items)
-                if items
-                else 0.0
+            hits = sum(
+                1
+                for r in items
+                if ({x.lower() for x in (r.get("topics") or [])} & CORE_ALLOWLIST)
+                or AGENT_LEXICON_RE.search(r.get("description") or "")
             )
+            prec = hits / len(items) if items else 0.0
+            w_lcb = wilson_lower_bound(hits, len(items), z=1.645)
             t = session.get(SilverTopic, name)
             if t is not None:
                 t.sample_agent_precision = round(prec, 3)
-                t.status, t.prune_reason = ("keep", "") if prec >= 0.40 else ("pruned", f"failed_sample_audit:{prec:.0%}")
+                # Wilson 90% LCB >= 0.15 statistically separates >=4/10 agent repos from <=10% generic noise
+                passed_audit = (w_lcb >= 0.15) or (len(items) < 5 and prec >= 0.50)
+                t.status, t.prune_reason = ("keep", "") if passed_audit else ("pruned", f"failed_sample_audit:{prec:.0%}_wilson_lcb={w_lcb:.2f}")
                 session.commit()
             time.sleep(search_delay)
 

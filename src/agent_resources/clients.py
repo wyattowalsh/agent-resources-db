@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import atexit
 import hashlib
+import inspect
 import json
 import os
 import random
@@ -234,9 +235,17 @@ def _is_gh_retryable(exc: BaseException) -> bool:
     return False
 
 
+def _make_exponential_jitter(initial: float, max_s: float) -> wait_base:
+    """Instantiate tenacity wait_exponential_jitter compatibly across tenacity 8.x, 9.0-9.1, and 9.2+."""
+    params = inspect.signature(wait_exponential_jitter.__init__).parameters
+    if "multiplier" in params:
+        return wait_exponential_jitter(multiplier=initial, max=max_s)
+    return wait_exponential_jitter(initial=initial, max=max_s)  # pragma: no cover
+
+
 class WaitGitHubRateLimit(wait_base):
     def __init__(self) -> None:
-        self._fallback = wait_exponential_jitter(multiplier=2, max=60)
+        self._fallback = _make_exponential_jitter(2, 60)
 
     def __call__(self, retry_state) -> float:
         exc = retry_state.outcome.exception() if retry_state.outcome else None
@@ -265,7 +274,7 @@ def _is_registry_retryable(exc: BaseException) -> bool:
 
 class WaitStandardRateLimit(wait_base):
     def __init__(self) -> None:
-        self._fallback = wait_exponential_jitter(multiplier=1, max=30)
+        self._fallback = _make_exponential_jitter(1, 30)
 
     def __call__(self, retry_state) -> float:
         exc = retry_state.outcome.exception() if retry_state.outcome else None

@@ -63,3 +63,34 @@ def test_aimd_controller_stays_within_bounds(max_c: int, throttles: int) -> None
         ctrl.record_throttle()
     assert 1 <= ctrl.current_limit <= max_c
     assert 0.05 <= ctrl.current_delay_s <= 5.0
+
+
+@given(st.lists(st.floats(min_value=-1e6, max_value=1e6, allow_nan=False, allow_infinity=False), max_size=40))
+def test_robust_minmax_bounded_and_outlier_resistant(values: list[float]) -> None:
+    from agent_resources.github_ingest import robust_minmax
+
+    arr = np.asarray(values, dtype=np.float64)
+    out = robust_minmax(arr)
+    assert out.shape == arr.shape
+    if out.size > 0:
+        assert not np.isnan(out).any()
+        assert float(out.min()) >= -1e-9
+        assert float(out.max()) <= 1.0 + 1e-9
+
+
+@given(st.integers(min_value=0, max_value=50), st.integers(min_value=0, max_value=50))
+def test_wilson_lower_bound_and_adaptive_bounds(k: int, n: int) -> None:
+    from agent_resources.github_ingest import compute_adaptive_topic_bounds, wilson_lower_bound
+
+    lcb = wilson_lower_bound(min(k, n), n)
+    assert 0.0 <= lcb <= 1.0
+    if n > 0:
+        assert lcb <= (min(k, n) / n) + 1e-9
+
+    min_r, max_r, min_p = compute_adaptive_topic_bounds(
+        [10, 25, 50, 100, 300, 1200, 5000, 20000, 90000],
+        [0.002, 0.005, 0.01, 0.02, 0.04, 0.08, 0.12, 0.25, 0.40],
+    )
+    assert 10 <= min_r <= 50
+    assert 25_000 <= max_r <= 150_000
+    assert 0.005 <= min_p <= 0.02

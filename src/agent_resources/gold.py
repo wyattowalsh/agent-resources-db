@@ -24,7 +24,7 @@ from .clients import (
     logger,
     utcnow,
 )
-from .github_ingest import minmax
+from .github_ingest import robust_minmax
 from .models import (
     BronzePipelineRun,
     DataQualityReport,
@@ -133,44 +133,44 @@ for _rule in (
     MetricSpec(
         name="stars_log",
         weight=0.30,
-        description="Min-max normalized log1p(GitHub stars) measuring overall developer adoption.",
+        description="Winsorized [P1, P99] normalized log1p(GitHub stars) measuring overall developer adoption.",
     )
 )
 def _metric_stars_log(df: pl.DataFrame, ctx: dict[str, np.ndarray]) -> np.ndarray:
-    return minmax(np.log1p(ctx["stars"]))
+    return robust_minmax(np.log1p(ctx["stars"]))
 
 
 @register_metric(
     MetricSpec(
         name="velocity_log",
         weight=0.15,
-        description="Min-max normalized log1p(Bayesian-damped stars/day) capturing sustained momentum.",
+        description="Winsorized [P1, P99] normalized log1p(Bayesian-damped stars/day) capturing sustained momentum.",
     )
 )
 def _metric_velocity_log(df: pl.DataFrame, ctx: dict[str, np.ndarray]) -> np.ndarray:
-    return minmax(np.log1p(ctx["stars_per_day"]))
+    return robust_minmax(np.log1p(ctx["stars_per_day"]))
 
 
 @register_metric(
     MetricSpec(
         name="downloads_log",
         weight=0.15,
-        description="Min-max normalized log1p(package downloads & skill installs) across registries.",
+        description="Winsorized [P1, P99] normalized log1p(package downloads & skill installs) across registries.",
     )
 )
 def _metric_downloads_log(df: pl.DataFrame, ctx: dict[str, np.ndarray]) -> np.ndarray:
-    return minmax(np.log1p(ctx["total_downloads"]))
+    return robust_minmax(np.log1p(ctx["total_downloads"]))
 
 
 @register_metric(
     MetricSpec(
         name="registry_breadth",
         weight=0.15,
-        description="Min-max normalized count of distinct external directories listing the repository.",
+        description="Winsorized [P1, P99] normalized count of distinct external directories listing the repository.",
     )
 )
 def _metric_registry_breadth(df: pl.DataFrame, ctx: dict[str, np.ndarray]) -> np.ndarray:
-    return minmax(ctx["registry_source_count"])
+    return robust_minmax(ctx["registry_source_count"])
 
 
 @register_metric(
@@ -380,7 +380,8 @@ def build_gold_marts(
     stars_per_day = np.round(np.where(np.isfinite(age_days), stars_arr / (np.maximum(age_days, 1.0) + 30.0), 0.0), 3)
     fork_ratio = np.round(np.minimum(forks_arr / np.maximum(stars_arr, 1.0), 1.0), 4)
     is_active_90d = np.isfinite(push_days) & (push_days <= 90.0)
-    freshness = np.where(np.isfinite(push_days), np.exp(-push_days / 120.0), 0.0)
+    # Exact 90-day half-life (push_days == 90 => freshness == 0.50), aligned with is_active_90d
+    freshness = np.where(np.isfinite(push_days), np.exp(-push_days * np.log(2.0) / 90.0), 0.0)
 
     metric_ctx = {
         "stars": stars_arr,
