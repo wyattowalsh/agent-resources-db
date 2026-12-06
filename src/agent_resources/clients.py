@@ -22,17 +22,21 @@ USE_GOOGLE_DRIVE = False
 
 if IS_KAGGLE:
     WORK_DIR = Path("/kaggle/working")
+    ALEMBIC_DIR = Path("/tmp/agent_resources_alembic")
 elif IS_COLAB and USE_GOOGLE_DRIVE:
     from google.colab import drive
     drive.mount("/content/drive")
     WORK_DIR = Path("/content/drive/MyDrive/agent-resources")
+    ALEMBIC_DIR = WORK_DIR / ".alembic"
 else:
     WORK_DIR = Path("./agent-resources-out")
+    ALEMBIC_DIR = WORK_DIR / ".alembic"
 
 WORK_DIR.mkdir(parents=True, exist_ok=True)
+ALEMBIC_DIR.mkdir(parents=True, exist_ok=True)
 DB_PATH = WORK_DIR / "agent_resources_medallion.db"
-ALEMBIC_DIR = WORK_DIR / "alembic"
 
+# Incremental Kaggle resume: copy prior DB from mounted dataset input if present
 if IS_KAGGLE and not DB_PATH.exists():
     for prev_db in Path("/kaggle/input").glob("*/agent_resources_medallion.db"):
         shutil.copy2(prev_db, DB_PATH)
@@ -53,6 +57,13 @@ logger.add(
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def ensure_utc(dt: datetime | None) -> datetime | None:
+    """Safely normalize SQLite naive datetimes to timezone-aware UTC."""
+    if dt is None:
+        return None
+    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
 
 
 def payload_sha256(obj) -> str:
@@ -107,6 +118,7 @@ GLAMA_API_KEY = get_secret(("GLAMA_API_KEY", "GLAMA_TOKEN", "GLAMA_KEY"), "Glama
 PULSEMCP_API_KEY = get_secret(("PULSEMCP_API_KEY", "PULSE_MCP_API_KEY", "PULSEMCP_KEY"), "PulseMCP API key")
 PULSEMCP_TENANT_ID = get_secret(("PULSEMCP_TENANT_ID", "PULSE_MCP_TENANT_ID"), "PulseMCP Tenant ID")
 SKILLS_SH_TOKEN = get_secret(("SKILLS_SH_TOKEN", "VERCEL_OIDC_TOKEN"), "skills.sh token")
+KAGGLE_API_TOKEN = get_secret(("KAGGLE_API_TOKEN", "KAGGLE_KEY"), "Kaggle API token (optional)")
 
 
 def _is_gh_retryable(exc: BaseException) -> bool:

@@ -26,7 +26,7 @@ from .clients import (
     skills_sh_get,
     utcnow,
 )
-from .models import BronzeFetchLog, SilverRegistryListing, engine, parse_github_repo_url, upsert_bronze
+from .models import BronzeFetchLog, SilverRegistryListing, engine, is_cache_fresh, parse_github_repo_url, upsert_bronze
 
 _SITEMAP_LOC_RE = re.compile(r"<loc>\s*([^<\s]+)\s*</loc>", re.IGNORECASE)
 
@@ -87,18 +87,29 @@ def _upsert_mcp_v01_item(session: Session, source: str, endpoint: str, item: dic
     )
 
 
+def _should_sync_cursor(session: Session, ckey: str, ttl_hours: float, reset_cursors: bool) -> tuple[bool, str]:
+    st = session.get(BronzeFetchLog, ckey)
+    if reset_cursors or st is None:
+        return True, ""
+    if st.incomplete_results and st.next_cursor:
+        return True, st.next_cursor
+    if not is_cache_fresh(session, ckey, ttl_hours=ttl_hours):
+        return True, ""
+    return False, ""
+
+
 def run_mcp_registries(
     official_max_pages: int | None = 50,
     glama_max_pages: int | None = 50,
     pulsemcp_max_pages: int | None = 50,
+    ttl_hours: float = 24.0,
     reset_cursors: bool = False,
 ) -> None:
     with Session(engine) as session:
         # 1) Official MCP Registry
         ckey = "official_mcp:v0.1/servers:cursor"
-        st = session.get(BronzeFetchLog, ckey)
-        if reset_cursors or st is None or st.incomplete_results or st.item_count == 0:
-            cursor = "" if (reset_cursors or st is None) else st.next_cursor
+        should_run, cursor = _should_sync_cursor(session, ckey, ttl_hours, reset_cursors)
+        if should_run:
             pages = 0
             pbar = tqdm(total=official_max_pages, desc="Official MCP Registry", unit="page")
             try:
@@ -126,9 +137,8 @@ def run_mcp_registries(
         # 2) Glama.ai
         if GLAMA_API_KEY:
             ckey = "glama:v1/servers:cursor"
-            st = session.get(BronzeFetchLog, ckey)
-            if reset_cursors or st is None or st.incomplete_results or st.item_count == 0:
-                cursor = "" if (reset_cursors or st is None) else st.next_cursor
+            should_run, cursor = _should_sync_cursor(session, ckey, ttl_hours, reset_cursors)
+            if should_run:
                 pages = 0
                 pbar = tqdm(total=glama_max_pages, desc="Glama.ai /v1/servers", unit="page")
                 try:
@@ -184,9 +194,8 @@ def run_mcp_registries(
                 use_v01 = False
         api_ver = "v0.1" if use_v01 else "v0beta"
         ckey = f"pulsemcp:{api_ver}/servers:cursor"
-        st = session.get(BronzeFetchLog, ckey)
-        if reset_cursors or st is None or st.incomplete_results or st.item_count == 0:
-            cursor = "" if (reset_cursors or st is None) else st.next_cursor
+        should_run, cursor = _should_sync_cursor(session, ckey, ttl_hours, reset_cursors)
+        if should_run:
             pages = 0
             pbar = tqdm(total=pulsemcp_max_pages, desc=f"PulseMCP /{api_ver}", unit="page")
             try:
@@ -234,10 +243,11 @@ def _ingest_github_catalog(
     listing_type: str,
     is_official: bool = True,
     is_deprecated: bool = False,
+    ttl_hours: float = 24.0,
     force_refetch: bool = False,
 ) -> int:
     ckey = f"dir:{source_name}:{owner_repo}"
-    if not force_refetch and session.get(BronzeFetchLog, ckey):
+    if not force_refetch and is_cache_fresh(session, ckey, ttl_hours=ttl_hours):
         return 0
     added = 0
 
@@ -324,28 +334,29 @@ def _ingest_github_catalog(
 def run_directories_and_skills(
     skills_sh_max_pages: int = 20,
     mcpso_max_urls: int = 2000,
+    ttl_hours: float = 24.0,
     force_refetch: bool = False,
 ) -> None:
     with Session(engine) as session:
         # 4) Anthropic Official
-        a1 = _ingest_github_catalog(session, "anthropic_official", "anthropics/claude-plugins-official", [".claude-plugin/marketplace.json"], "plugin", True, False, force_refetch)
-        a2 = _ingest_github_catalog(session, "anthropic_official", "anthropics/skills", [".claude-plugin/marketplace.json"], "skill", True, False, force_refetch)
+        a1 = _ingest_github_catalog(session, "anthropic_official", "anthropics/claude-plugins-official", [".claude-plugin/marketplace.json"], "plugin", True, False, ttl_hours, force_refetch)
+        a2 = _ingest_github_catalog(session, "anthropic_official", "anthropics/skills", [".claude-plugin/marketplace.json"], "skill", True, False, ttl_hours, force_refetch)
 
         # 5) OpenAI Official (active openai/plugins + deprecated openai/skills)
-        o1 = _ingest_github_catalog(session, "openai_official", "openai/plugins", [".agents/plugins/marketplace.json", ".agents/plugins/api_marketplace.json"], "plugin", True, False, force_refetch)
-        o2 = _ingest_github_catalog(session, "openai_official", "openai/skills", [], "skill", True, True, force_refetch)
+        o1 = _ingest_github_catalog(session, "openai_official", "openai/plugins", [".agents/plugins/marketplace.json", ".agents/plugins/api_marketplace.json"], "plugin", True, False, ttl_hours, force_refetch)
+        o2 = _ingest_github_catalog(session, "openai_official", "openai/skills", [], "skill", True, True, ttl_hours, force_refetch)
 
         # 6) sickn33/agentic-awesome-skills (3,288+ reusable SKILL.md playbooks)
         aas = _ingest_github_catalog(
             session, "agentic_awesome_skills", "sickn33/agentic-awesome-skills",
             ["skills_index.json", "catalog.json", ".claude-plugin/marketplace.json"],
-            "skill", False, False, force_refetch,
+            "skill", False, False, ttl_hours, force_refetch,
         )
         logger.info(f"GitHub catalogs -> Anthropic={a1+a2} | OpenAI={o1+o2} | sickn33/agentic-awesome-skills={aas}")
 
         # 7) skills.sh (Curated Official + Leaderboard)
         for ep_key, ep_path, is_curated in [("skills_sh:curated", "/api/v1/skills/curated", True), ("skills_sh:leaderboard", "/api/v1/skills", False)]:
-            if not force_refetch and session.get(BronzeFetchLog, ep_key):
+            if not force_refetch and is_cache_fresh(session, ep_key, ttl_hours=ttl_hours):
                 continue
             try:
                 flat_skills = []
@@ -394,7 +405,7 @@ def run_directories_and_skills(
 
         # 8) mcp.so XML Sitemap Discovery (regex-safe, zero XXE surface)
         mcpso_ckey = "mcpso:sitemap"
-        if force_refetch or not session.get(BronzeFetchLog, mcpso_ckey):
+        if force_refetch or not is_cache_fresh(session, mcpso_ckey, ttl_hours=ttl_hours):
             try:
                 locs = _SITEMAP_LOC_RE.findall(raw_text_get("https://mcp.so/sitemap.xml"))
                 server_urls = [u for u in locs if "/servers/" in u or "/server/" in u]

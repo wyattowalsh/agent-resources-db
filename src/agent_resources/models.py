@@ -1,17 +1,17 @@
-"""Medallion SQLModel schema (Bronze / Silver / Gold), Alembic setup, and URL/upsert helpers."""
+"""Medallion SQLModel schema (Bronze / Silver / Gold), Alembic setup, TTL cache, and safe SQLite export."""
 from __future__ import annotations
 
 import json
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from urllib.parse import urlparse
 
 from alembic import command
 from alembic.config import Config as AlembicConfig
-from sqlalchemy import event, inspect
-from sqlmodel import Field, Session, SQLModel, create_engine
+from sqlalchemy import event, inspect, text
+from sqlmodel import Field, Session, SQLModel, create_engine, select
 
-from .clients import ALEMBIC_DIR, DB_PATH, WORK_DIR, logger, payload_sha256, utcnow
+from .clients import ALEMBIC_DIR, DB_PATH, ensure_utc, logger, payload_sha256, utcnow
 
 DB_URL = f"sqlite:///{DB_PATH}"
 engine = create_engine(DB_URL, echo=False)
@@ -169,7 +169,7 @@ class GoldAgentRepoMart(SQLModel, table=True):
 def init_and_upgrade_alembic() -> AlembicConfig:
     versions_dir = ALEMBIC_DIR / "versions"
     versions_dir.mkdir(parents=True, exist_ok=True)
-    ini_path = WORK_DIR / "alembic.ini"
+    ini_path = ALEMBIC_DIR / "alembic.ini"
     ini_path.write_text(f"[alembic]\nscript_location = {ALEMBIC_DIR}\nsqlalchemy.url = {DB_URL}\n", encoding="utf-8")
 
     (ALEMBIC_DIR / "script.py.mako").write_text(
@@ -208,6 +208,25 @@ def init_and_upgrade_alembic() -> AlembicConfig:
     command.upgrade(cfg, "head")
     logger.success(f"Alembic at head ({DB_PATH.name}) -> {sorted(inspect(engine).get_table_names())}")
     return cfg
+
+
+def finalize_sqlite_for_export() -> None:
+    """Checkpoint WAL, switch to DELETE journal mode, VACUUM, and dispose pool so .db is 100% self-contained."""
+    with engine.connect() as conn:
+        conn.execute(text("PRAGMA wal_checkpoint(TRUNCATE);"))
+        conn.execute(text("PRAGMA journal_mode=DELETE;"))
+        conn.execute(text("VACUUM;"))
+    engine.dispose()
+    logger.success(f"SQLite checkpointed & vacuumed for safe artifact export ({DB_PATH.name})")
+
+
+def is_cache_fresh(session: Session, cache_key: str, ttl_hours: float = 24.0) -> bool:
+    """TTL-aware resumability: skips recently fetched keys, refreshes expired ones on scheduled cron runs."""
+    log = session.get(BronzeFetchLog, cache_key)
+    if log is None or log.fetched_at is None:
+        return False
+    fetched = ensure_utc(log.fetched_at)
+    return (utcnow() - fetched) < timedelta(hours=ttl_hours)
 
 
 _GH_RESERVED_OWNERS = {
@@ -264,13 +283,20 @@ def upsert_bronze(session: Session, source: str, external_id: str, endpoint: str
 def upsert_silver_repo(session: Session, raw: dict, discovery_source: str = "github_topic") -> int:
     repo_id = int(raw["id"])
     full_name = raw["full_name"]
+    full_lower = full_name.lower()
     lic = raw.get("license") or {}
     topics = raw.get("topics") or []
+
     existing = session.get(SilverRepo, repo_id)
     if existing is None:
+        # Handle GitHub rename/transfer collision on unique full_name_lower safely
+        collision = session.exec(select(SilverRepo).where(SilverRepo.full_name_lower == full_lower)).first()
+        if collision is not None:
+            collision.full_name_lower = f"{collision.full_name_lower}#stale_{collision.id}"
+            session.flush()
         session.add(
             SilverRepo(
-                id=repo_id, full_name=full_name, full_name_lower=full_name.lower(),
+                id=repo_id, full_name=full_name, full_name_lower=full_lower,
                 description=(raw.get("description") or "")[:1000],
                 stars=int(raw.get("stargazers_count", 0)),
                 forks=int(raw.get("forks_count", 0)),
@@ -289,7 +315,7 @@ def upsert_silver_repo(session: Session, raw: dict, discovery_source: str = "git
         )
     else:
         existing.full_name = full_name
-        existing.full_name_lower = full_name.lower()
+        existing.full_name_lower = full_lower
         existing.description = (raw.get("description") or existing.description)[:1000]
         existing.stars = int(raw.get("stargazers_count", existing.stars))
         existing.forks = int(raw.get("forks_count", existing.forks))

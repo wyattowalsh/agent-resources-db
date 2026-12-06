@@ -1,6 +1,14 @@
+import sys
+from pathlib import Path
+
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 from sqlmodel import SQLModel
+
+# Ensure src/agent_resources is importable when running Alembic from CLI
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "src"))
+import agent_resources.models  # noqa: E402, F401 — registers all SQLModel tables
 
 config = context.config
 target_metadata = SQLModel.metadata

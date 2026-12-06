@@ -20,6 +20,7 @@ from .models import (
     SilverRepoTopic,
     SilverTopic,
     engine,
+    is_cache_fresh,
     upsert_silver_repo,
 )
 
@@ -102,6 +103,7 @@ def run_github_discovery_and_pruning(
     top_candidates: int = 80,
     harvest_top_k: int = 25,
     min_stars: int = 25,
+    ttl_hours: float = 168.0,
     force_refetch: bool = False,
 ) -> None:
     search_delay, _ = get_github_delays()
@@ -112,7 +114,7 @@ def run_github_discovery_and_pruning(
         for q in tqdm(SEED_QUERIES, desc="GitHub /search/topics"):
             for page in range(1, pages_per_seed + 1):
                 ckey = f"gh:topics:{q}:p{page}"
-                if not force_refetch and session.get(BronzeFetchLog, ckey):
+                if not force_refetch and is_cache_fresh(session, ckey, ttl_hours=ttl_hours):
                     continue
                 data = gh_get("/search/topics", params={"q": q, "per_page": 100, "page": page})
                 items = data.get("items", [])
@@ -150,7 +152,7 @@ def run_github_discovery_and_pruning(
             source_tag = f"seed:{seed}"
             for page in range(1, pages_per_seed + 1):
                 ckey = f"gh:repos_seed:{seed}:p{page}"
-                if not force_refetch and session.get(BronzeFetchLog, ckey):
+                if not force_refetch and is_cache_fresh(session, ckey, ttl_hours=ttl_hours):
                     continue
                 data = gh_get(
                     "/search/repositories",
@@ -311,7 +313,7 @@ def run_github_discovery_and_pruning(
         )
         for t in tqdm(approved[:harvest_top_k], desc="Harvesting top GitHub repos"):
             ckey = f"gh:harvest:{t.name}:stars>={min_stars}:p1"
-            if session.get(BronzeFetchLog, ckey):
+            if not force_refetch and is_cache_fresh(session, ckey, ttl_hours=24.0):
                 continue
             items = gh_get(
                 "/search/repositories",
@@ -336,7 +338,11 @@ def run_github_discovery_and_pruning(
     logger.success(f"GitHub discovery, 4-stage pruning & harvest complete ({len(approved)} approved topics).")
 
 
-def run_backfill_and_readmes(backfill_top_n: int = 250, readme_top_n: int = 150) -> None:
+def run_backfill_and_readmes(
+    backfill_top_n: int = 250,
+    readme_top_n: int = 150,
+    cache_ttl_hours: float = 720.0,
+) -> None:
     _, core_delay = get_github_delays()
     with Session(engine) as session:
         existing_gh = set(session.exec(select(SilverRepo.full_name_lower)).all())
@@ -361,7 +367,7 @@ def run_backfill_and_readmes(backfill_top_n: int = 250, readme_top_n: int = 150)
 
         to_backfill = [
             f for f in gap_list
-            if session.get(BronzeFetchLog, f"gh:backfill:{f}") is None
+            if not is_cache_fresh(session, f"gh:backfill:{f}", ttl_hours=cache_ttl_hours)
         ][:backfill_top_n]
 
         known_topics = set(session.exec(select(SilverTopic.name)).all())

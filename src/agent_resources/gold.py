@@ -18,6 +18,7 @@ from .models import (
     SilverRepoReadme,
     SilverTopic,
     engine,
+    finalize_sqlite_for_export,
 )
 
 ALL_SOURCES = (
@@ -56,6 +57,10 @@ def build_gold_marts() -> pl.DataFrame:
         reg_rows = [r.model_dump() for r in session.exec(select(SilverRegistryListing)).all()]
         rm_rows = [{"repo_id": r.repo_id, "readme_chars": r.readme_chars} for r in session.exec(select(SilverRepoReadme)).all()]
         topic_rows = [t.model_dump() for t in session.exec(select(SilverTopic)).all()]
+
+    if not repos_rows:
+        logger.warning("No SilverRepo rows found; skipping Gold mart build.")
+        return pl.DataFrame()
 
     gh_clean = pl.DataFrame(repos_rows).filter((~pl.col("is_archived")) & (~pl.col("is_fork")))
     rm_df = pl.DataFrame(rm_rows) if rm_rows else pl.DataFrame(schema={"repo_id": pl.Int64, "readme_chars": pl.Int64})
@@ -193,6 +198,7 @@ def build_gold_marts() -> pl.DataFrame:
         WORK_DIR / "gold_agent_repo_mart.csv"
     )
 
+    finalize_sqlite_for_export()
     logger.success(
         f"Gold marts exported to {WORK_DIR} -> {gold_df.height:,} repos "
         f"(READMEs={gold_df.filter(pl.col('has_readme')).height:,}, "
