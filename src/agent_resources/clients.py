@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import atexit
 import hashlib
 import json
 import os
@@ -134,6 +135,16 @@ def _is_gh_retryable(exc: BaseException) -> bool:
     return False
 
 
+def _parse_reset_delay(raw_val: str, min_s: float = 2.0, max_s: float = 300.0) -> float | None:
+    """Parse either relative seconds (e.g. '12') or Unix epoch timestamp (e.g. '1796535000') safely."""
+    try:
+        val = float(raw_val)
+    except (TypeError, ValueError):
+        return None
+    wait_s = (val - time.time()) if val > 1_000_000_000 else val
+    return min(max(wait_s + 1.0, min_s), max_s)
+
+
 class WaitGitHubRateLimit(wait_base):
     def __init__(self) -> None:
         self._fallback = wait_exponential_jitter(initial=2, max=60)
@@ -143,9 +154,11 @@ class WaitGitHubRateLimit(wait_base):
         if isinstance(exc, httpx.HTTPStatusError):
             hdrs = exc.response.headers
             if "Retry-After" in hdrs:
-                return float(hdrs["Retry-After"]) + 1.0
+                if (d := _parse_reset_delay(hdrs["Retry-After"], min_s=2.0, max_s=300.0)) is not None:
+                    return d
             if hdrs.get("X-RateLimit-Remaining") == "0" and "X-RateLimit-Reset" in hdrs:
-                return float(max(int(hdrs["X-RateLimit-Reset"]) - int(time.time()) + 2, 5))
+                if (d := _parse_reset_delay(hdrs["X-RateLimit-Reset"], min_s=5.0, max_s=300.0)) is not None:
+                    return d
         return self._fallback(retry_state)
 
 
@@ -156,7 +169,6 @@ def _is_registry_retryable(exc: BaseException) -> bool:
     if resp is not None:
         code = getattr(resp, "status_code", None)
         return code in (429, 500, 502, 503, 504)
-    # Retry generic curl_cffi transport/timeout errors without retrying 401/403
     if type(exc).__module__.startswith("curl_cffi"):
         return True
     return False
@@ -173,10 +185,8 @@ class WaitStandardRateLimit(wait_base):
             hdrs = getattr(resp, "headers", {}) or {}
             for key in ("RateLimit-Reset", "Retry-After"):
                 if key in hdrs:
-                    try:
-                        return max(float(hdrs[key]) + 1.0, 2.0)
-                    except ValueError:
-                        pass
+                    if (d := _parse_reset_delay(hdrs[key], min_s=2.0, max_s=300.0)) is not None:
+                        return d
         return self._fallback(retry_state)
 
 
@@ -277,6 +287,9 @@ def close_all_clients() -> None:
         if not c.is_closed:
             c.close()
     _CLIENTS.clear()
+
+
+atexit.register(close_all_clients)
 
 
 async def _crawlee_camoufox_async(urls: list[str]) -> dict[str, str]:

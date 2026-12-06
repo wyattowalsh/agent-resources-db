@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 
 from alembic import command
 from alembic.config import Config as AlembicConfig
-from sqlalchemy import event, inspect, text
+from sqlalchemy import Index, event, inspect, text
 from sqlmodel import Field, Session, SQLModel, create_engine, select
 
 from .clients import ALEMBIC_DIR, DB_PATH, ensure_utc, logger, payload_sha256, utcnow
@@ -133,6 +133,7 @@ class SilverRepoTopic(SQLModel, table=True):
 
 class SilverRegistryListing(SQLModel, table=True):
     __tablename__ = "silver_registry_listing"
+    __table_args__ = (Index("ix_reg_src_repo", "source", "github_full_name_lower"),)
     source: str = Field(primary_key=True)
     external_id: str = Field(primary_key=True)
     listing_type: str = Field(default="mcp_server", index=True)
@@ -159,6 +160,7 @@ class SilverRegistryListing(SQLModel, table=True):
 # --- GOLD LAYER ---
 class GoldAgentRepoMart(SQLModel, table=True):
     __tablename__ = "gold_agent_repo_mart"
+    __table_args__ = (Index("ix_gold_cat_score", "primary_category", "ecosystem_score"),)
     repo_id: int = Field(primary_key=True, foreign_key="silver_repo.id")
     full_name: str = Field(index=True)
     primary_category: str = Field(default="general-ai-agent", index=True)
@@ -246,11 +248,7 @@ def init_and_upgrade_alembic() -> AlembicConfig:
 
 
 def create_analytical_views() -> None:
-    """Create composite indexes and refresh 6 ready-to-query SQL views (DROP+CREATE prevents stale schemas)."""
-    indexes = [
-        "CREATE INDEX IF NOT EXISTS ix_reg_src_repo ON silver_registry_listing (source, github_full_name_lower);",
-        "CREATE INDEX IF NOT EXISTS ix_gold_cat_score ON gold_agent_repo_mart (primary_category, ecosystem_score DESC);",
-    ]
+    """Refresh 6 ready-to-query SQL views (DROP+CREATE prevents stale schemas; indexes live in SQLModel __table_args__)."""
     views = {
         "v_top_agent_repos": """
             SELECT full_name, primary_category, stars, stars_per_day, fork_ratio, days_since_push,
@@ -297,8 +295,6 @@ def create_analytical_views() -> None:
             ORDER BY g.ecosystem_score DESC""",
     }
     with engine.begin() as conn:
-        for stmt in indexes:
-            conn.execute(text(stmt))
         for name, query in views.items():
             conn.execute(text(f"DROP VIEW IF EXISTS {name};"))
             conn.execute(text(f"CREATE VIEW {name} AS {query};"))
@@ -380,6 +376,7 @@ def upsert_silver_repo(session: Session, raw: dict, discovery_source: str = "git
     full_lower = full_name.lower()
     lic = raw.get("license") or {}
     topics = raw.get("topics") or []
+    clean_desc = re.sub(r"\s+", " ", raw.get("description") or "").strip()[:1000]
 
     existing = session.get(SilverRepo, repo_id)
     if existing is None:
@@ -391,7 +388,7 @@ def upsert_silver_repo(session: Session, raw: dict, discovery_source: str = "git
         session.add(
             SilverRepo(
                 id=repo_id, full_name=full_name, full_name_lower=full_lower,
-                description=(raw.get("description") or "")[:1000],
+                description=clean_desc,
                 stars=int(raw.get("stargazers_count", 0)),
                 forks=int(raw.get("forks_count", 0)),
                 open_issues=int(raw.get("open_issues_count", 0)),

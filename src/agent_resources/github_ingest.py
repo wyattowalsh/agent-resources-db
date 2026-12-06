@@ -257,7 +257,10 @@ def run_github_discovery_and_pruning(
         candidates = session.exec(select(SilverTopic).where(SilverTopic.status == "candidate")).all()
         candidates.sort(key=lambda t: (t.name in CORE_ALLOWLIST, t.lexicon_match, t.signal_score, t.cooccurrence_count), reverse=True)
         selected = candidates[:top_candidates]
-        for name in tqdm([t.name for t in selected if t.repo_count is None], desc="Profiling topic counts"):
+        for name in tqdm(
+            [t.name for t in selected if t.repo_count is None or not is_cache_fresh(session, f"gh:topic_count:{t.name}", ttl_hours=720.0)],
+            desc="Profiling topic counts",
+        ):
             data = gh_get("/search/repositories", params={"q": f"topic:{name} archived:false fork:false", "per_page": 1})
             t = session.get(SilverTopic, name)
             if t is not None:
@@ -266,6 +269,7 @@ def run_github_discovery_and_pruning(
                 t.smoothed_precision = round(t.cooccurrence_count / (rc + 50.0), 5)
                 t.log_lift = round(float(np.log((t.cooccurrence_count + 1.0) / (rc + 50.0))), 3)
                 t.updated_at = utcnow()
+                session.merge(BronzeFetchLog(cache_key=f"gh:topic_count:{name}", source="github", endpoint="/search/repositories", item_count=1))
                 session.commit()
             time.sleep(search_delay)
 
