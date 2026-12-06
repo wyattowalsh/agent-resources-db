@@ -1,4 +1,4 @@
-"""Ingests 8 external directories into Bronze + unified SilverRegistryListing."""
+"""Ingests 8 external directories into Bronze + unified SilverRegistryListing (credential-free where possible)."""
 from __future__ import annotations
 
 import json
@@ -7,14 +7,13 @@ import time
 from pathlib import Path
 from urllib.parse import urlparse
 
-import httpx
 import polars as pl
 from sqlmodel import Session, select
 from tqdm.auto import tqdm
 
 from .clients import (
+    ENABLE_CAMOUFOX_FALLBACK,
     GLAMA_API_KEY,
-    PULSEMCP_API_KEY,
     gh_get,
     gh_get_raw,
     glama_get,
@@ -22,13 +21,22 @@ from .clients import (
     official_mcp_get,
     payload_sha256,
     pulsemcp_get,
-    raw_text_get,
-    skills_sh_get,
+    skills_sh_search,
+    stealth_browser_fetch,
+    stealth_get_text,
     utcnow,
 )
 from .models import BronzeFetchLog, SilverRegistryListing, engine, is_cache_fresh, parse_github_repo_url, upsert_bronze
 
 _SITEMAP_LOC_RE = re.compile(r"<loc>\s*([^<\s]+)\s*</loc>", re.IGNORECASE)
+
+# High-recall query terms for skills.sh credential-free /api/search endpoint
+SKILLS_SH_SEED_QUERIES = [
+    "agent", "skill", "mcp", "claude", "codex", "cursor", "gemini", "openai",
+    "python", "typescript", "react", "nextjs", "rust", "docker", "aws", "sql",
+    "git", "test", "review", "debug", "security", "design", "ui", "seo",
+    "api", "browser", "playwright", "memory", "rag", "workflow", "deploy",
+]
 
 
 def _extract_meta(meta: dict) -> dict:
@@ -43,13 +51,13 @@ def _extract_meta(meta: dict) -> dict:
     return out
 
 
-def _upsert_mcp_v01_item(session: Session, source: str, endpoint: str, item: dict, is_official_reg: bool = False) -> None:
+def _upsert_mcp_item(session: Session, source: str, endpoint: str, item: dict, is_official_reg: bool = False) -> None:
     srv = item.get("server") if isinstance(item.get("server"), dict) else item
     meta = item.get("_meta") if isinstance(item.get("_meta"), dict) else {}
     flat = _extract_meta(meta)
     name = str(srv.get("name") or "")
     version = str(srv.get("version") or "")
-    ext_id = str(srv.get("id") or flat.get("id") or f"{name}@{version}".strip("@") or payload_sha256(item)[:16])
+    ext_id = str(srv.get("id") or flat.get("id") or srv.get("url") or f"{name}@{version}".strip("@") or payload_sha256(item)[:16])
 
     upsert_bronze(session, source, ext_id, endpoint, item)
     repo_obj = srv.get("repository")
@@ -106,7 +114,7 @@ def run_mcp_registries(
     reset_cursors: bool = False,
 ) -> None:
     with Session(engine) as session:
-        # 1) Official MCP Registry
+        # 1) Official MCP Registry (unauthenticated)
         ckey = "official_mcp:v0.1/servers:cursor"
         should_run, cursor = _should_sync_cursor(session, ckey, ttl_hours, reset_cursors)
         if should_run:
@@ -120,7 +128,7 @@ def run_mcp_registries(
                     data = official_mcp_get("/v0.1/servers", params=params)
                     items = data.get("servers") or []
                     for it in items:
-                        _upsert_mcp_v01_item(session, "official_mcp", "/v0.1/servers", it, is_official_reg=True)
+                        _upsert_mcp_item(session, "official_mcp", "/v0.1/servers", it, is_official_reg=True)
                     next_cur = str((data.get("metadata") or {}).get("nextCursor") or "")
                     has_next = bool(next_cur) and len(items) > 0
                     session.merge(BronzeFetchLog(cache_key=ckey, source="official_mcp", endpoint="/v0.1/servers", item_count=len(items), incomplete_results=has_next, next_cursor=next_cur))
@@ -134,7 +142,7 @@ def run_mcp_registries(
             finally:
                 pbar.close()
 
-        # 2) Glama.ai
+        # 2) Glama.ai (uses GLAMA_API_KEY)
         if GLAMA_API_KEY:
             ckey = "glama:v1/servers:cursor"
             should_run, cursor = _should_sync_cursor(session, ckey, ttl_hours, reset_cursors)
@@ -185,38 +193,22 @@ def run_mcp_registries(
         else:
             logger.warning("Skipping Glama.ai (GLAMA_API_KEY not set).")
 
-        # 3) PulseMCP (v0.1 + automatic v0beta fallback)
-        use_v01 = bool(PULSEMCP_API_KEY)
-        if use_v01:
-            try:
-                pulsemcp_get("/v0.1/servers", params={"limit": 1})
-            except httpx.HTTPStatusError:
-                use_v01 = False
-        api_ver = "v0.1" if use_v01 else "v0beta"
-        ckey = f"pulsemcp:{api_ver}/servers:cursor"
+        # 3) PulseMCP (100% credential-free public /v0beta/servers endpoint)
+        ckey = "pulsemcp:v0beta/servers:cursor"
         should_run, cursor = _should_sync_cursor(session, ckey, ttl_hours, reset_cursors)
         if should_run:
             pages = 0
-            pbar = tqdm(total=pulsemcp_max_pages, desc=f"PulseMCP /{api_ver}", unit="page")
+            pbar = tqdm(total=pulsemcp_max_pages, desc="PulseMCP /v0beta (public)", unit="page")
             try:
                 while pulsemcp_max_pages is None or pages < pulsemcp_max_pages:
-                    if use_v01:
-                        params = {"limit": 100}
-                        if cursor:
-                            params["cursor"] = cursor
-                        data = pulsemcp_get("/v0.1/servers", params=params)
-                        items = data.get("servers") or []
-                        next_cur = str((data.get("metadata") or {}).get("nextCursor") or "")
-                        has_next = bool(next_cur) and len(items) > 0
-                    else:
-                        offset = int(cursor) if cursor.isdigit() else 0
-                        data = pulsemcp_get("/v0beta/servers", params={"count_per_page": 100, "offset": offset})
-                        items = data.get("servers") or []
-                        has_next = bool(data.get("next")) and len(items) > 0
-                        next_cur = str(offset + len(items)) if has_next else ""
+                    offset = int(cursor) if cursor.isdigit() else 0
+                    data = pulsemcp_get("/v0beta/servers", params={"count_per_page": 100, "offset": offset})
+                    items = data.get("servers") or []
                     for it in items:
-                        _upsert_mcp_v01_item(session, "pulsemcp", f"/{api_ver}/servers", it, is_official_reg=False)
-                    session.merge(BronzeFetchLog(cache_key=ckey, source="pulsemcp", endpoint=f"/{api_ver}/servers", item_count=len(items), incomplete_results=has_next, next_cursor=next_cur))
+                        _upsert_mcp_item(session, "pulsemcp", "/v0beta/servers", it, is_official_reg=False)
+                    has_next = bool(data.get("next")) and len(items) > 0
+                    next_cur = str(offset + len(items)) if has_next else ""
+                    session.merge(BronzeFetchLog(cache_key=ckey, source="pulsemcp", endpoint="/v0beta/servers", item_count=len(items), incomplete_results=has_next, next_cursor=next_cur))
                     session.commit()
                     pages += 1
                     pbar.update(1)
@@ -332,7 +324,6 @@ def _ingest_github_catalog(
 
 
 def run_directories_and_skills(
-    skills_sh_max_pages: int = 20,
     mcpso_max_urls: int = 2000,
     ttl_hours: float = 24.0,
     force_refetch: bool = False,
@@ -354,35 +345,20 @@ def run_directories_and_skills(
         )
         logger.info(f"GitHub catalogs -> Anthropic={a1+a2} | OpenAI={o1+o2} | sickn33/agentic-awesome-skills={aas}")
 
-        # 7) skills.sh (Curated Official + Leaderboard)
-        for ep_key, ep_path, is_curated in [("skills_sh:curated", "/api/v1/skills/curated", True), ("skills_sh:leaderboard", "/api/v1/skills", False)]:
-            if not force_refetch and is_cache_fresh(session, ep_key, ttl_hours=ttl_hours):
+        # 7) skills.sh (100% credential-free /api/search sweep used by `npx skills find`)
+        skills_added = 0
+        for q in tqdm(SKILLS_SH_SEED_QUERIES, desc="skills.sh /api/search (public)"):
+            ckey = f"skills_sh:search:{q}"
+            if not force_refetch and is_cache_fresh(session, ckey, ttl_hours=ttl_hours):
                 continue
             try:
-                flat_skills = []
-                if is_curated:
-                    payload = skills_sh_get(ep_path)
-                    raw_list = payload if isinstance(payload, list) else (payload.get("skills") or payload.get("owners") or [])
-                    for obj in raw_list:
-                        if isinstance(obj, dict) and isinstance(obj.get("skills"), list):
-                            flat_skills.extend(obj["skills"])
-                        elif isinstance(obj, dict):
-                            flat_skills.append(obj)
-                else:
-                    for page in range(1, skills_sh_max_pages + 1):
-                        payload = skills_sh_get(ep_path, params={"page": page, "limit": 100})
-                        batch = payload if isinstance(payload, list) else (payload.get("skills") or payload.get("items") or [])
-                        if not batch:
-                            break
-                        flat_skills.extend(batch)
-                        if len(batch) < 100:
-                            break
-                        time.sleep(0.15)
-                for sk in flat_skills:
+                payload = skills_sh_search(q, limit=100)
+                batch = payload.get("skills") or [] if isinstance(payload, dict) else []
+                for sk in batch:
                     src = str(sk.get("source") or sk.get("topSource") or "")
                     sk_name = str(sk.get("name") or sk.get("skillId") or sk.get("id") or "")
                     ext_id = f"{src}/{sk_name}".strip("/") or payload_sha256(sk)[:16]
-                    upsert_bronze(session, "skills_sh", ext_id, ep_path, sk)
+                    upsert_bronze(session, "skills_sh", ext_id, "/api/search", sk)
                     gh_full, subpath = parse_github_repo_url(src if "github.com" in src else f"https://github.com/{src}" if "/" in src else "")
                     session.merge(
                         SilverRegistryListing(
@@ -393,26 +369,37 @@ def run_directories_and_skills(
                             repo_url=f"https://github.com/{gh_full}" if gh_full else src,
                             github_full_name_lower=gh_full, repo_subpath=subpath,
                             downloads=int(sk.get("installs") or sk.get("installCount") or 0),
-                            is_official=is_curated or bool(sk.get("official") or sk.get("curated")),
-                            attributes_json=json.dumps(["curated"] if is_curated else ["leaderboard"]),
+                            is_official=bool(sk.get("official") or sk.get("curated")),
+                            attributes_json=json.dumps([f"query:{q}"]),
                             updated_at=utcnow(),
                         )
                     )
-                session.merge(BronzeFetchLog(cache_key=ep_key, source="skills_sh", endpoint=ep_path, item_count=len(flat_skills)))
+                    skills_added += 1
+                session.merge(BronzeFetchLog(cache_key=ckey, source="skills_sh", endpoint="/api/search", item_count=len(batch)))
                 session.commit()
+                time.sleep(0.15)
             except Exception as e:
-                logger.warning(f"skills.sh {ep_path} skipped ({type(e).__name__}: {e})")
+                logger.warning(f"skills.sh search '{q}' failed ({type(e).__name__}: {e})")
+        logger.info(f"skills.sh /api/search -> +{skills_added} skill listings")
 
-        # 8) mcp.so XML Sitemap Discovery (regex-safe, zero XXE surface)
+        # 8) mcp.so Discovery (Tier-2 curl_cffi TLS impersonation -> optional Tier-3 Crawlee+Camoufox)
         mcpso_ckey = "mcpso:sitemap"
         if force_refetch or not is_cache_fresh(session, mcpso_ckey, ttl_hours=ttl_hours):
             try:
-                locs = _SITEMAP_LOC_RE.findall(raw_text_get("https://mcp.so/sitemap.xml"))
+                xml_text = stealth_get_text("https://mcp.so/sitemap.xml")
+                locs = _SITEMAP_LOC_RE.findall(xml_text)
                 server_urls = [u for u in locs if "/servers/" in u or "/server/" in u]
                 if not server_urls:
                     for sub_url in [u for u in locs if "server" in u.lower() and u.endswith(".xml")][:5]:
-                        sub_locs = _SITEMAP_LOC_RE.findall(raw_text_get(sub_url))
+                        sub_locs = _SITEMAP_LOC_RE.findall(stealth_get_text(sub_url))
                         server_urls.extend(u for u in sub_locs if "/servers/" in u or "/server/" in u)
+
+                # Optional Tier-3 fallback if Cloudflare blocked sitemap XML
+                if not server_urls and ENABLE_CAMOUFOX_FALLBACK:
+                    pages = stealth_browser_fetch(["https://mcp.so/servers"])
+                    html = pages.get("https://mcp.so/servers", "")
+                    server_urls = [f"https://mcp.so{m}" for m in set(re.findall(r'href="(/server[s]?/[^"]+)"', html))]
+
                 for surl in server_urls[:mcpso_max_urls]:
                     parts = [p for p in urlparse(surl).path.strip("/").split("/") if p]
                     slug = parts[-1] if parts else surl
@@ -422,7 +409,7 @@ def run_directories_and_skills(
                 session.merge(BronzeFetchLog(cache_key=mcpso_ckey, source="mcpso", endpoint="/sitemap.xml", item_count=min(len(server_urls), mcpso_max_urls)))
                 session.commit()
             except Exception as e:
-                logger.warning(f"mcp.so sitemap skipped ({type(e).__name__}: {e})")
+                logger.warning(f"mcp.so discovery skipped ({type(e).__name__}: {e})")
 
         counts_df = pl.DataFrame([r.model_dump() for r in session.exec(select(SilverRegistryListing)).all()]).group_by(["source", "listing_type"]).len().sort("len", descending=True)
     logger.success("All external directories synced into SilverRegistryListing:")

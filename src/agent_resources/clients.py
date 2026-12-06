@@ -1,6 +1,7 @@
-"""Runtime detection (Kaggle/Colab/Local), secret resolution, and resilient HTTP clients."""
+"""Runtime detection (Kaggle/Colab/Local), secret resolution, and tiered HTTP + stealth clients."""
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
@@ -19,6 +20,7 @@ from tqdm.auto import tqdm
 IS_KAGGLE = Path("/kaggle/working").exists()
 IS_COLAB = "COLAB_RELEASE_TAG" in os.environ
 USE_GOOGLE_DRIVE = False
+ENABLE_CAMOUFOX_FALLBACK = False  # Set True to enable Tier-3 Crawlee + Camoufox headless stealth browser
 
 if IS_KAGGLE:
     WORK_DIR = Path("/kaggle/working")
@@ -36,7 +38,6 @@ WORK_DIR.mkdir(parents=True, exist_ok=True)
 ALEMBIC_DIR.mkdir(parents=True, exist_ok=True)
 DB_PATH = WORK_DIR / "agent_resources_medallion.db"
 
-# Incremental Kaggle resume: copy prior DB from mounted dataset input if present
 if IS_KAGGLE and not DB_PATH.exists():
     for prev_db in Path("/kaggle/input").glob("*/agent_resources_medallion.db"):
         shutil.copy2(prev_db, DB_PATH)
@@ -60,7 +61,6 @@ def utcnow() -> datetime:
 
 
 def ensure_utc(dt: datetime | None) -> datetime | None:
-    """Safely normalize SQLite naive datetimes to timezone-aware UTC."""
     if dt is None:
         return None
     return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
@@ -113,12 +113,9 @@ def get_secret(secret_names: tuple[str, ...], label: str) -> str | None:
     return None
 
 
+# Only 2 real secrets needed (PulseMCP v0beta, Official MCP Registry, skills.sh /api/search, mcp.so are credential-free)
 GITHUB_TOKEN = get_secret(("GITHUB_TOKEN", "GH_TOKEN", "GITHUB_PAT"), "GitHub token")
 GLAMA_API_KEY = get_secret(("GLAMA_API_KEY", "GLAMA_TOKEN", "GLAMA_KEY"), "Glama API key")
-PULSEMCP_API_KEY = get_secret(("PULSEMCP_API_KEY", "PULSE_MCP_API_KEY", "PULSEMCP_KEY"), "PulseMCP API key")
-PULSEMCP_TENANT_ID = get_secret(("PULSEMCP_TENANT_ID", "PULSE_MCP_TENANT_ID"), "PulseMCP Tenant ID")
-SKILLS_SH_TOKEN = get_secret(("SKILLS_SH_TOKEN", "VERCEL_OIDC_TOKEN"), "skills.sh token")
-KAGGLE_API_TOKEN = get_secret(("KAGGLE_API_TOKEN", "KAGGLE_KEY"), "Kaggle API token (optional)")
 
 
 def _is_gh_retryable(exc: BaseException) -> bool:
@@ -202,17 +199,7 @@ GLAMA_HEADERS = {"Accept": "application/json"}
 if GLAMA_API_KEY:
     GLAMA_HEADERS["Authorization"] = f"Bearer {GLAMA_API_KEY}"
 
-PULSEMCP_HEADERS = {"Accept": "application/json", "User-Agent": "agent-resources-medallion/1.0"}
-if PULSEMCP_API_KEY:
-    PULSEMCP_HEADERS["X-API-Key"] = PULSEMCP_API_KEY
-if PULSEMCP_TENANT_ID:
-    PULSEMCP_HEADERS["X-Tenant-ID"] = PULSEMCP_TENANT_ID
-
-SKILLS_SH_HEADERS = {"Accept": "application/json", "User-Agent": "agent-resources-medallion/1.0"}
-if SKILLS_SH_TOKEN:
-    SKILLS_SH_HEADERS["Authorization"] = f"Bearer {SKILLS_SH_TOKEN}"
-
-GENERIC_HEADERS = {"Accept": "application/json", "User-Agent": "agent-resources-medallion/1.0"}
+PUBLIC_JSON_HEADERS = {"Accept": "application/json", "User-Agent": "agent-resources-medallion/1.0"}
 
 
 @retry(retry=retry_if_exception(_is_gh_retryable), wait=WaitGitHubRateLimit(), stop=stop_after_attempt(6), before_sleep=_log_retry, reraise=True)
@@ -242,27 +229,80 @@ def glama_get(path: str, params: dict | None = None) -> dict:
 
 @retry(retry=retry_if_exception(_is_registry_retryable), wait=WaitStandardRateLimit(), stop=stop_after_attempt(5), before_sleep=_log_retry, reraise=True)
 def pulsemcp_get(path: str, params: dict | None = None) -> dict:
-    resp = get_http_client("pulsemcp", "https://api.pulsemcp.com", PULSEMCP_HEADERS).get(path, params=params)
+    resp = get_http_client("pulsemcp", "https://api.pulsemcp.com", PUBLIC_JSON_HEADERS).get(path, params=params)
     resp.raise_for_status()
     return resp.json()
 
 
 @retry(retry=retry_if_exception(_is_registry_retryable), wait=WaitStandardRateLimit(), stop=stop_after_attempt(5), before_sleep=_log_retry, reraise=True)
 def official_mcp_get(path: str, params: dict | None = None) -> dict:
-    resp = get_http_client("official_mcp", "https://registry.modelcontextprotocol.io", GENERIC_HEADERS).get(path, params=params)
+    resp = get_http_client("official_mcp", "https://registry.modelcontextprotocol.io", PUBLIC_JSON_HEADERS).get(path, params=params)
     resp.raise_for_status()
     return resp.json()
 
 
 @retry(retry=retry_if_exception(_is_registry_retryable), wait=WaitStandardRateLimit(), stop=stop_after_attempt(4), before_sleep=_log_retry, reraise=True)
-def skills_sh_get(path: str, params: dict | None = None) -> dict | list:
-    resp = get_http_client("skills_sh", "https://skills.sh", SKILLS_SH_HEADERS).get(path, params=params)
+def skills_sh_search(query: str, limit: int = 100) -> dict:
+    """Credential-free public search endpoint used by the official `npx skills find` CLI."""
+    resp = get_http_client("skills_sh", "https://skills.sh", PUBLIC_JSON_HEADERS).get(
+        "/api/search", params={"q": query, "limit": limit}
+    )
     resp.raise_for_status()
     return resp.json()
 
 
-@retry(retry=retry_if_exception(_is_registry_retryable), wait=WaitStandardRateLimit(), stop=stop_after_attempt(3), before_sleep=_log_retry, reraise=True)
-def raw_text_get(url: str) -> str:
-    resp = get_http_client("raw", "https://mcp.so", {"User-Agent": "agent-resources-medallion/1.0"}).get(url)
-    resp.raise_for_status()
-    return resp.text
+def stealth_get_text(url: str) -> str:
+    """Tier-2 TLS/HTTP2 browser-impersonated fetch via curl_cffi, with httpx fallback."""
+    try:
+        from curl_cffi import requests as cffi_requests
+        resp = cffi_requests.get(url, impersonate="chrome", timeout=30)
+        resp.raise_for_status()
+        return resp.text
+    except ImportError:
+        resp = get_http_client("raw", "https://mcp.so", PUBLIC_JSON_HEADERS).get(url)
+        resp.raise_for_status()
+        return resp.text
+
+
+async def _crawlee_camoufox_async(urls: list[str]) -> dict[str, str]:
+    """Tier-3 stealth browser fallback: Crawlee PlaywrightCrawler + Camoufox (anti-detect Firefox)."""
+    from camoufox import AsyncNewBrowser
+    from crawlee.browsers import BrowserPool, PlaywrightBrowserController, PlaywrightBrowserPlugin
+    from crawlee.crawlers import PlaywrightCrawler, PlaywrightCrawlingContext
+
+    class CamoufoxPlugin(PlaywrightBrowserPlugin):
+        async def new_browser(self) -> PlaywrightBrowserController:
+            if not self._playwright:
+                raise RuntimeError("Playwright browser plugin is not initialized.")
+            return PlaywrightBrowserController(
+                browser=await AsyncNewBrowser(self._playwright, headless=True),
+                max_open_pages_per_browser=1,
+                header_generator=None,  # Let Camoufox manage its own native Firefox fingerprint
+            )
+
+    results: dict[str, str] = {}
+    crawler = PlaywrightCrawler(
+        browser_pool=BrowserPool(plugins=[CamoufoxPlugin()]),
+        max_requests_per_crawl=len(urls),
+    )
+
+    @crawler.router.default_handler
+    async def handler(context: PlaywrightCrawlingContext) -> None:
+        results[context.request.url] = await context.page.content()
+
+    await crawler.run(urls)
+    return results
+
+
+def stealth_browser_fetch(urls: list[str]) -> dict[str, str]:
+    """Runs Crawlee + Camoufox only when ENABLE_CAMOUFOX_FALLBACK=True."""
+    if not ENABLE_CAMOUFOX_FALLBACK:
+        return {}
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(_crawlee_camoufox_async(urls))
+    # Inside Jupyter/Kaggle/Colab an event loop is already running
+    import nest_asyncio
+    nest_asyncio.apply()
+    return loop.run_until_complete(_crawlee_camoufox_async(urls))

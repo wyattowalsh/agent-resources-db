@@ -7,6 +7,7 @@ requires-python = ">=3.11"
 license = { text = "MIT" }
 dependencies = [
     "httpx>=0.28.0",
+    "curl-cffi>=0.10.0",
     "loguru>=0.7.3",
     "tenacity>=9.0.0",
     "tqdm>=4.67.0",
@@ -17,6 +18,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+stealth = [
+    "crawlee[playwright]>=0.6.0",
+    "camoufox[geoip]>=0.4.0",
+    "nest-asyncio>=1.6.0",
+]
 dev = [
     "kaggle>=1.7.0",
     "ruff>=0.9.0",

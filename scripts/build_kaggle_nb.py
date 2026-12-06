@@ -55,7 +55,7 @@ Self-contained **Bronze -> Silver -> Gold** pipeline built on **httpx**, **logur
 - **Attribution:** Preserves canonical `glama_url` per [Glama API Data License](https://glama.ai/mcp/reference).
 """
     ),
-    code_cell("1. Installs", "!pip -q install httpx loguru tenacity tqdm polars numpy sqlmodel alembic"),
+    code_cell("1. Installs", "!pip -q install httpx curl_cffi loguru tenacity tqdm polars numpy sqlmodel alembic\n# Optional Tier-3 stealth browser (uncomment only if ENABLE_CAMOUFOX_FALLBACK=True):\n# !pip -q install 'crawlee[playwright]' 'camoufox[geoip]' nest_asyncio && python3 -m camoufox fetch"),
     code_cell("2. Runtime, Secrets & Resilient HTTP Clients", _strip_internal_imports((SRC / "clients.py").read_text())),
     code_cell("3. Medallion Schema (Bronze / Silver / Gold) + Alembic Migrations", _strip_internal_imports((SRC / "models.py").read_text()) + "\n\nalembic_cfg = init_and_upgrade_alembic()"),
     code_cell("4. GitHub Discovery, 4-Stage Pruning, Backfill & README Cache", _strip_internal_imports((SRC / "github_ingest.py").read_text())),
@@ -66,7 +66,7 @@ Self-contained **Bronze -> Silver -> Gold** pipeline built on **httpx**, **logur
         """
 run_github_discovery_and_pruning(pages_per_seed=2, top_candidates=80, harvest_top_k=25, min_stars=25)
 run_mcp_registries(official_max_pages=50, glama_max_pages=50, pulsemcp_max_pages=50)
-run_directories_and_skills(skills_sh_max_pages=20, mcpso_max_urls=2000)
+run_directories_and_skills(mcpso_max_urls=2000)
 run_backfill_and_readmes(backfill_top_n=250, readme_top_n=150)
 gold_df = build_gold_marts()
 
