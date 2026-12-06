@@ -1,22 +1,12 @@
-"""Builds a self-contained, syntax-validated Kaggle/Colab notebook from src/agent_resources/."""
+"""Builds the razor-thin, Kaggle-native notebook that installs and executes the uv-managed package."""
 from __future__ import annotations
 
 import ast
 import json
-import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SRC = ROOT / "src" / "agent_resources"
 OUT = ROOT / "kaggle" / "agent-resources-pipeline.ipynb"
-
-INTERNAL_IMPORT_RE = re.compile(r"^from \.\w+ import .*?(?:\([^)]*\)|[^\n]+)\n", re.M | re.S)
-
-
-def _strip_internal_imports(code_text: str) -> str:
-    cleaned = INTERNAL_IMPORT_RE.sub("", code_text)
-    cleaned = re.sub(r"^from __future__ import annotations\n+", "", cleaned, flags=re.M)
-    return cleaned.strip()
 
 
 def _lines(text: str) -> list[str]:
@@ -48,38 +38,72 @@ cells = [
         """
 # AI Agent Resources Medallion Pipeline (Kaggle Scheduled Notebook)
 
-Self-contained **Bronze -> Silver -> Gold** pipeline built on **httpx**, **loguru**, **tenacity**, **tqdm**, **numpy**, **polars**, **SQLModel (SQLite WAL)**, and **Alembic**.
+Thin, declarative Kaggle runner backed by the [`wyattowalsh/agent-resources-db`](https://github.com/wyattowalsh/agent-resources-db) `uv`-managed Python package:
 
-- **Runs anywhere:** Auto-detects **Kaggle** (`/kaggle/working`, `kaggle_secrets`, incremental DB resume from `/kaggle/input/`), **Colab** (`google.colab.userdata`), or local/CI (`os.getenv`).
-- **9 Sources:** GitHub Topics/Repos, Official MCP Registry, Glama.ai, PulseMCP, Anthropic Official, OpenAI Official, `skills.sh`, `mcp.so`, and `sickn33/agentic-awesome-skills`.
-- **Attribution:** Preserves canonical `glama_url` per [Glama API Data License](https://glama.ai/mcp/reference).
+- **Secrets needed (only 2):** `GITHUB_TOKEN` and `GLAMA_API_KEY` (in **Add-ons -> Secrets**).
+- **Incremental Kaggle Dataset lifecycle:** Automatically seeds `/kaggle/working/agent_resources_medallion.db` from the mounted prior dataset (or `kagglehub` fallback), runs Alembic `upgrade head`, executes fault-isolated HTTP/2 concurrent ingestion across all 9 sources, validates with **Pandera + Pydantic v2**, checkpoints & vacuums SQLite, and writes clean Kaggle Dataset artifacts (`agent_resources_medallion.db`, Gold/Silver Parquet, CSV, `gold_manifest.json`, `dataset-metadata.json`).
+- **Attribution:** Preserves canonical `glama_url` per the [Glama API Data License](https://glama.ai/mcp/reference).
 """
     ),
-    code_cell("1. Installs", "!pip -q install httpx curl_cffi loguru tenacity tqdm polars numpy sqlmodel alembic\n# Optional Tier-3 stealth browser (uncomment only if ENABLE_CAMOUFOX_FALLBACK=True):\n# !pip -q install 'crawlee[playwright]' 'camoufox[geoip]' nest_asyncio && python3 -m camoufox fetch"),
-    code_cell("2. Runtime, Secrets & Resilient HTTP Clients", _strip_internal_imports((SRC / "clients.py").read_text())),
-    code_cell("3. Medallion Schema (Bronze / Silver / Gold) + Alembic Migrations", _strip_internal_imports((SRC / "models.py").read_text()) + "\n\nalembic_cfg = init_and_upgrade_alembic()"),
-    code_cell("4. GitHub Discovery, 4-Stage Pruning, Backfill & README Cache", _strip_internal_imports((SRC / "github_ingest.py").read_text())),
-    code_cell("5. External Registries & Directories (8 Sources)", _strip_internal_imports((SRC / "registry_ingest.py").read_text())),
-    code_cell("6. Gold Mart Builder & Auto-Taxonomy", _strip_internal_imports((SRC / "gold.py").read_text())),
     code_cell(
-        "7. Run Full End-to-End Pipeline (Fault-Isolated Stages)",
+        "1. Install uv-managed agent-resources-db package from GitHub",
         """
-run_started = utcnow()
-stage_errors: dict[str, str] = {}
+!pip -q install uv && uv pip install --system --quiet "git+https://github.com/wyattowalsh/agent-resources-db.git"
+# Optional Tier-3 Crawlee + Camoufox stealth browser (uncomment only if enabling ENABLE_CAMOUFOX_FALLBACK=True):
+# !uv pip install --system --quiet "agent-resources-db[stealth] @ git+https://github.com/wyattowalsh/agent-resources-db.git" && python3 -m camoufox fetch
+""",
+    ),
+    code_cell(
+        "2. Configure & Run End-to-End Medallion Pipeline",
+        """
+from agent_resources.models import PipelineConfig
+from agent_resources.pipeline import run_pipeline
 
-run_stage("github_discovery_pruning", run_github_discovery_and_pruning, stage_errors, pages_per_seed=2, top_candidates=80, harvest_top_k=25, min_stars=25)
-run_stage("mcp_registries", run_mcp_registries, stage_errors, official_max_pages=50, glama_max_pages=50, pulsemcp_max_pages=50)
-run_stage("directories_and_skills", run_directories_and_skills, stage_errors, mcpso_max_urls=2000)
-run_stage("backfill_and_readmes", run_backfill_and_readmes, stage_errors, backfill_top_n=250, readme_top_n=150)
+config = PipelineConfig(
+    github_pages_per_seed=2,
+    top_topic_candidates=80,
+    harvest_top_k_topics=25,
+    min_repo_stars=25,
+    official_mcp_max_pages=50,
+    glama_max_pages=50,
+    pulsemcp_max_pages=50,
+    mcpso_max_urls=2000,
+    backfill_top_n=250,
+    readme_top_n=150,
+)
 
-gold_df = build_gold_marts(run_started_at=run_started, stage_errors=stage_errors)
-if stage_errors:
-    logger.warning(f"Completed with partial stage errors: {stage_errors}")
+gold_df, stage_errors = run_pipeline(config)
+print(f"Pipeline complete -> {gold_df.height:,} Gold repos | Stage errors: {stage_errors or 'none'}")
+""",
+    ),
+    code_cell(
+        "3. Verify Connected Kaggle Dataset Artifacts & Preview Gold Mart",
+        """
+import json
+import sqlite3
+from pathlib import Path
+
+from agent_resources.clients import DB_PATH, WORK_DIR
+
+manifest = json.loads((WORK_DIR / "gold_manifest.json").read_text(encoding="utf-8"))
+print("=== GOLD MANIFEST & DATA QUALITY GATES ===")
+print(json.dumps(manifest["data_quality"], indent=2))
+print("\\n=== PREPARED KAGGLE DATASET ARTIFACTS ===")
+for fname, meta in manifest["artifacts"].items():
+    print(f"  {fname:<38} {meta['size_mb']:>8.3f} MB  sha256:{meta['sha256_prefix']}")
+
+with sqlite3.connect(DB_PATH) as conn:
+    print("\\n=== TOP CATEGORIES (SQL VIEW: v_category_summary) ===")
+    for row in conn.execute("SELECT primary_category, repo_count, official_repos, active_90d_repos, avg_stars FROM v_category_summary").fetchall():
+        print(row)
 
 if gold_df.height > 0:
-    print(gold_df.group_by("primary_category").len().sort("len", descending=True))
     gold_df.select(
-        ["full_name", "primary_category", "stars", "stars_per_day", "fork_ratio", "is_active_90d", "registry_source_count", "has_official_listing", "total_downloads", "has_readme", "ecosystem_score"]
+        [
+            "full_name", "primary_category", "stars", "stars_per_day",
+            "fork_ratio", "is_active_90d", "registry_source_count",
+            "has_official_listing", "total_downloads", "has_readme", "ecosystem_score",
+        ]
     ).head(25)
 """,
     ),
@@ -98,4 +122,4 @@ nb = {
 
 OUT.parent.mkdir(parents=True, exist_ok=True)
 OUT.write_text(json.dumps(nb, indent=2), encoding="utf-8")
-print(f"Built & syntax-validated {OUT} ({len(cells)} cells).")
+print(f"Built & syntax-validated thin Kaggle notebook: {OUT} ({len(cells)} cells).")

@@ -1,4 +1,4 @@
-"""Medallion SQLModel schema (Bronze / Silver / Gold), Alembic setup, TTL cache, and safe SQLite export."""
+"""Fully annotated Medallion SQLModel + Pydantic v2 data models, Alembic migrations, and SQL views."""
 from __future__ import annotations
 
 import json
@@ -6,12 +6,15 @@ import re
 from datetime import datetime, timedelta
 from urllib.parse import urlparse
 
-from alembic import command
 from alembic.config import Config as AlembicConfig
+from pydantic import BaseModel, ConfigDict
+from pydantic import Field as PydanticField
 from sqlalchemy import Index, event, inspect, text
 from sqlmodel import Field, Session, SQLModel, create_engine, select
 
-from .clients import ALEMBIC_DIR, DB_PATH, ensure_utc, logger, payload_sha256, utcnow
+from alembic import command
+
+from .clients import ALEMBIC_DIR, DB_PATH, ensure_utc, logger, payload_sha256, seed_kaggle_input_db, utcnow
 
 DB_URL = f"sqlite:///{DB_PATH}"
 engine = create_engine(DB_URL, echo=False)
@@ -26,170 +29,236 @@ def _set_sqlite_pragmas(dbapi_conn, _conn_record):
     cur.close()
 
 
-# --- BRONZE LAYER ---
+# ==============================================================================
+# PYDANTIC V2 CONFIG & TELEMETRY MODELS
+# ==============================================================================
+class PipelineConfig(BaseModel):
+    """Typed, validated configuration for the end-to-end Medallion pipeline."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    skip_github: bool = PydanticField(default=False, description="Skip GitHub topic discovery, pruning, and top-repo harvest")
+    skip_registries: bool = PydanticField(default=False, description="Skip all 8 external MCP/skills/plugin directories")
+    force_refetch: bool = PydanticField(default=False, description="Bypass TTL cache and reset pagination cursors")
+    github_pages_per_seed: int = PydanticField(default=2, ge=1, le=10, description="Pages (100 items/page) per GitHub seed query/topic")
+    top_topic_candidates: int = PydanticField(default=80, ge=1, le=500, description="Max candidate topics profiled for exact global repo_count")
+    harvest_top_k_topics: int = PydanticField(default=25, ge=1, le=200, description="Top approved topics used to harvest starred GitHub repos")
+    min_repo_stars: int = PydanticField(default=25, ge=0, description="Minimum GitHub star floor for topic-harvested repositories")
+    github_topic_ttl_hours: float = PydanticField(default=168.0, ge=0.0, description="Cache TTL in hours for GitHub topic discovery sweeps")
+    registry_ttl_hours: float = PydanticField(default=24.0, ge=0.0, description="Cache TTL in hours for external MCP/skills directories")
+    backfill_ttl_hours: float = PydanticField(default=720.0, ge=0.0, description="Cache TTL in hours for 404 skips and cached READMEs")
+    official_mcp_max_pages: int | None = PydanticField(default=50, description="Max cursor pages (100/page) for Official MCP Registry; None=all")
+    glama_max_pages: int | None = PydanticField(default=50, description="Max cursor pages (100/page) for Glama.ai; None=all")
+    pulsemcp_max_pages: int | None = PydanticField(default=50, description="Max offset pages (100/page) for PulseMCP v0beta; None=all")
+    mcpso_max_urls: int = PydanticField(default=2000, ge=0, description="Maximum mcp.so sitemap server URLs to ingest")
+    backfill_top_n: int = PydanticField(default=250, ge=0, description="Max registry-only GitHub gap repos to backfill via Core API")
+    readme_top_n: int = PydanticField(default=150, ge=0, description="Max top Gold repositories to fetch and cache README markdown")
+
+
+class DataQualityReport(BaseModel):
+    """Structured Data Quality Gate verification report exported to gold_manifest.json."""
+
+    passed: bool = PydanticField(description="True only if all hard integrity, deduplication, and attribution gates pass")
+    checked_at: str = PydanticField(description="UTC ISO-8601 timestamp when DQ gates executed")
+    gold_repo_count: int = PydanticField(ge=0, description="Total active non-fork repositories in GoldAgentRepoMart")
+    duplicate_full_name_lower: int = PydanticField(ge=0, description="Count of duplicate canonical owner/repo keys (must be 0)")
+    archived_or_fork_leaks: int = PydanticField(ge=0, description="Count of archived/forked repos leaked into Gold (must be 0)")
+    glama_missing_attribution_url: int = PydanticField(ge=0, description="Glama-matched rows missing glama_url attribution (must be 0)")
+    sqlite_fk_violations: int = PydanticField(ge=0, description="SQLite PRAGMA foreign_key_check violation count (must be 0)")
+    pandera_gold_valid: bool = PydanticField(description="True if GoldAgentRepoMartSchema Pandera Polars validation passed")
+    source_coverage: dict[str, int] = PydanticField(description="Count of Gold repositories matched per external directory source")
+
+
+# ==============================================================================
+# BRONZE LAYER — Immutable raw payloads (SHA-256) + resumable fetch & run logs
+# ==============================================================================
 class BronzeSourcePayload(SQLModel, table=True):
+    """Raw, unmodified API/directory payload stored with SHA-256 content hash for change detection."""
+
     __tablename__ = "bronze_source_payload"
-    source: str = Field(primary_key=True)
-    external_id: str = Field(primary_key=True)
-    endpoint: str = ""
-    payload_hash: str = Field(default="", index=True)
-    raw_json: str = "{}"
-    fetched_at: datetime = Field(default_factory=utcnow)
+    source: str = Field(primary_key=True, description="Upstream directory identifier (e.g., glama, pulsemcp, skills_sh)")
+    external_id: str = Field(primary_key=True, description="Upstream-native record identifier or slug")
+    endpoint: str = Field(default="", description="Source API path or GitHub catalog path that produced this record")
+    payload_hash: str = Field(default="", index=True, description="SHA-256 hex digest of canonical JSON payload for idempotent change detection")
+    raw_json: str = Field(default="{}", description="Complete raw JSON payload preserved losslessly for replayability")
+    fetched_at: datetime = Field(default_factory=utcnow, description="UTC timestamp when this payload version was last ingested")
 
 
 class BronzeFetchLog(SQLModel, table=True):
+    """Resumable cursor, TTL cache, ETag, and HTTP 404 skip ledger across all upstream endpoints."""
+
     __tablename__ = "bronze_fetch_log"
-    cache_key: str = Field(primary_key=True)
-    source: str = Field(default="", index=True)
-    endpoint: str = ""
-    http_status: int = 200
-    item_count: int = 0
-    incomplete_results: bool = False
-    next_cursor: str = ""
-    etag: str = ""
-    fetched_at: datetime = Field(default_factory=utcnow)
+    cache_key: str = Field(primary_key=True, description="Deterministic cache key (e.g., gh:topics:mcp:p1 or glama:v1/servers:cursor)")
+    source: str = Field(default="", index=True, description="Upstream source system name")
+    endpoint: str = Field(default="", description="API endpoint path queried")
+    http_status: int = Field(default=200, description="HTTP status code returned (404/410/451 cached to avoid redundant retries)")
+    item_count: int = Field(default=0, description="Number of items returned on the most recent fetch")
+    incomplete_results: bool = Field(default=False, description="True if pagination has more pages or GitHub flagged incomplete_results")
+    next_cursor: str = Field(default="", description="Opaque pagination cursor or numeric offset for resumable crawls")
+    etag: str = Field(default="", description="Optional HTTP ETag header for conditional requests")
+    fetched_at: datetime = Field(default_factory=utcnow, description="UTC timestamp of the last fetch used for TTL freshness checks")
 
 
 class BronzePipelineRun(SQLModel, table=True):
-    """Execution telemetry for unattended scheduled Kaggle runs."""
+    """Execution telemetry and health history for unattended scheduled Kaggle runs."""
+
     __tablename__ = "bronze_pipeline_run"
-    run_id: str = Field(primary_key=True)
-    runtime: str = ""
-    started_at: datetime = Field(default_factory=utcnow)
-    finished_at: datetime | None = None
-    duration_s: float = 0.0
-    status: str = "running"  # running | success | partial | failed
-    repos_total: int = 0
-    listings_total: int = 0
-    topics_approved: int = 0
-    readmes_cached: int = 0
-    dq_passed: bool = False
-    notes_json: str = "{}"
+    run_id: str = Field(primary_key=True, description="Unique pipeline execution identifier (UTC timestamp + random hex suffix)")
+    runtime: str = Field(default="", description="Execution environment (kaggle, colab, or local)")
+    started_at: datetime = Field(default_factory=utcnow, description="UTC timestamp when the pipeline run started")
+    finished_at: datetime | None = Field(default=None, description="UTC timestamp when the pipeline run completed")
+    duration_s: float = Field(default=0.0, description="Total end-to-end wall-clock runtime in seconds")
+    status: str = Field(default="running", description="Outcome state: running, success, partial, or failed")
+    repos_total: int = Field(default=0, description="Total active repositories materialized in GoldAgentRepoMart")
+    listings_total: int = Field(default=0, description="Total normalized listings across all 8 external directories")
+    topics_approved: int = Field(default=0, description="Total GitHub topics with status='keep' after 4-stage pruning")
+    readmes_cached: int = Field(default=0, description="Total repository READMEs cached in SilverRepoReadme")
+    dq_passed: bool = Field(default=False, description="True if all Data Quality Gates and Pandera schemas passed")
+    notes_json: str = Field(default="{}", description="JSON summary of per-source coverage counts and any isolated stage errors")
 
 
-# --- SILVER LAYER ---
+# ==============================================================================
+# SILVER LAYER — Cleaned, deduplicated, 3NF normalized entities
+# ==============================================================================
 class SilverTopic(SQLModel, table=True):
+    """Canonical GitHub topic with 4-stage pruning governance and statistical specificity metrics."""
+
     __tablename__ = "silver_topic"
-    name: str = Field(primary_key=True)
-    display_name: str = ""
-    featured: bool = False
-    curated: bool = False
-    search_score: float = 0.0
-    description: str = ""
-    matched_query: str = ""
-    cooccurrence_count: int = 0
-    seed_breadth: int = 0
-    median_stars: float = 0.0
-    total_log_stars: float = 0.0
-    recent_repo_share: float = 0.0
-    repo_count: int | None = None
-    smoothed_precision: float | None = None
-    log_lift: float | None = None
-    sample_agent_precision: float | None = None
-    lexicon_match: bool = False
-    signal_score: float = 0.0
-    status: str = Field(default="candidate", index=True)
-    prune_reason: str = ""
-    updated_at: datetime = Field(default_factory=utcnow)
+    name: str = Field(primary_key=True, description="Canonical lowercase GitHub topic slug")
+    display_name: str = Field(default="", description="Human-readable GitHub Explore topic display title")
+    featured: bool = Field(default=False, description="True if marked featured in GitHub Topics index")
+    curated: bool = Field(default=False, description="True if curated in github/explore")
+    search_score: float = Field(default=0.0, description="Highest GitHub /search/topics relevance score observed")
+    description: str = Field(default="", description="Short topic description from GitHub Topics index")
+    matched_query: str = Field(default="", description="Seed search query that achieved the highest relevance score")
+    cooccurrence_count: int = Field(default=0, description="Count of distinct seed-harvested agent repos tagged with this topic")
+    seed_breadth: int = Field(default=0, description="Count of distinct seed hubs where this topic co-occurred")
+    median_stars: float = Field(default=0.0, description="Median GitHub star count of co-occurring seed repositories")
+    total_log_stars: float = Field(default=0.0, description="Sum of log1p(stars) across co-occurring seed repositories")
+    recent_repo_share: float = Field(default=0.0, description="Fraction of co-occurring repos pushed within the last 180 days")
+    repo_count: int | None = Field(default=None, description="Global active non-fork GitHub repository count for this topic")
+    smoothed_precision: float | None = Field(default=None, description="Bayesian-smoothed agent concentration: cooccurrence / (repo_count + 50)")
+    log_lift: float | None = Field(default=None, description="Log-lift concentration proxy: log((cooccurrence + 1) / (repo_count + 50))")
+    sample_agent_precision: float | None = Field(default=None, description="Stage-4 top-10 repo audit share matching core agent lexicon/allowlist")
+    lexicon_match: bool = Field(default=False, description="True if topic slug or description matches core AI-agent regex roots")
+    signal_score: float = Field(default=0.0, description="Normalized 4-factor co-occurrence signal score in [0, 1]")
+    status: str = Field(default="candidate", index=True, description="Pruning governance state: candidate, keep, review, or pruned")
+    prune_reason: str = Field(default="", description="Auditable machine-readable reason when status is pruned or review")
+    updated_at: datetime = Field(default_factory=utcnow, description="UTC timestamp of last metric or status update")
 
 
 class SilverRepo(SQLModel, table=True):
+    """Canonical GitHub repository metadata shared across topic harvests and registry backfills."""
+
     __tablename__ = "silver_repo"
-    id: int = Field(primary_key=True)
-    full_name: str = Field(index=True)
-    full_name_lower: str = Field(index=True, unique=True)
-    description: str = ""
-    stars: int = Field(default=0, index=True)
-    forks: int = 0
-    open_issues: int = 0
-    language: str = ""
-    license_spdx: str = ""
-    homepage: str = ""
-    url: str = ""
-    is_archived: bool = False
-    is_fork: bool = False
-    created_at: str = ""
-    pushed_at: str = ""
-    topics_json: str = "[]"
-    discovery_source: str = Field(default="github_topic", index=True)
-    updated_at: datetime = Field(default_factory=utcnow)
+    id: int = Field(primary_key=True, description="Immutable GitHub numeric repository ID")
+    full_name: str = Field(index=True, description="Case-preserved GitHub owner/repo identifier")
+    full_name_lower: str = Field(index=True, unique=True, description="Canonical lowercase owner/repo join key across all registries")
+    description: str = Field(default="", description="Whitespace-normalized GitHub repository description (max 1,000 chars)")
+    stars: int = Field(default=0, index=True, description="GitHub stargazers count")
+    forks: int = Field(default=0, description="GitHub forks count")
+    open_issues: int = Field(default=0, description="GitHub open issues and pull requests count")
+    language: str = Field(default="", description="Primary programming language detected by GitHub Linguist")
+    license_spdx: str = Field(default="", description="SPDX license identifier (e.g., MIT, Apache-2.0)")
+    homepage: str = Field(default="", description="Project homepage or documentation URL")
+    url: str = Field(default="", description="Canonical GitHub HTML repository URL")
+    is_archived: bool = Field(default=False, description="True if repository is archived on GitHub")
+    is_fork: bool = Field(default=False, description="True if repository is a GitHub fork")
+    created_at: str = Field(default="", description="ISO-8601 UTC repository creation timestamp")
+    pushed_at: str = Field(default="", description="ISO-8601 UTC timestamp of most recent Git push")
+    topics_json: str = Field(default="[]", description="JSON array of lowercase GitHub topic tags on the repository")
+    discovery_source: str = Field(default="github_topic", index=True, description="Provenance: github_topic or registry_backfill")
+    updated_at: datetime = Field(default_factory=utcnow, description="UTC timestamp of last metadata refresh")
 
 
 class SilverRepoReadme(SQLModel, table=True):
+    """Vertically partitioned repository README markdown cache (capped at 150 KB per repo)."""
+
     __tablename__ = "silver_repo_readme"
-    repo_id: int = Field(primary_key=True, foreign_key="silver_repo.id")
-    readme_sha: str = ""
-    readme_chars: int = 0
-    readme_text: str = ""
-    fetched_at: datetime = Field(default_factory=utcnow)
+    repo_id: int = Field(primary_key=True, foreign_key="silver_repo.id", description="Foreign key to silver_repo.id")
+    readme_sha: str = Field(default="", description="16-char SHA-256 prefix of the stored README text for change tracking")
+    readme_chars: int = Field(default=0, description="True untruncated character length of the upstream README")
+    readme_text: str = Field(default="", description="Raw UTF-8 README markdown (truncated cleanly at 150,000 chars if larger)")
+    fetched_at: datetime = Field(default_factory=utcnow, description="UTC timestamp when README markdown was fetched")
 
 
 class SilverRepoTopic(SQLModel, table=True):
+    """Many-to-many join table linking SilverRepo to SilverTopic with discovery provenance."""
+
     __tablename__ = "silver_repo_topic"
-    repo_id: int = Field(primary_key=True, foreign_key="silver_repo.id")
-    topic_name: str = Field(primary_key=True, foreign_key="silver_topic.name")
-    source: str = Field(primary_key=True)
+    repo_id: int = Field(primary_key=True, foreign_key="silver_repo.id", description="Foreign key to silver_repo.id")
+    topic_name: str = Field(primary_key=True, foreign_key="silver_topic.name", description="Foreign key to silver_topic.name")
+    source: str = Field(primary_key=True, description="Discovery edge provenance (seed:<topic>, harvest:<topic>, or registry_backfill)")
 
 
 class SilverRegistryListing(SQLModel, table=True):
+    """Unified normalized listing table across all 8 external MCP, skill, and plugin directories."""
+
     __tablename__ = "silver_registry_listing"
     __table_args__ = (Index("ix_reg_src_repo", "source", "github_full_name_lower"),)
-    source: str = Field(primary_key=True)
-    external_id: str = Field(primary_key=True)
-    listing_type: str = Field(default="mcp_server", index=True)
-    name: str = Field(default="", index=True)
-    title: str = ""
-    version: str = ""
-    description: str = ""
-    canonical_url: str = ""
-    repo_url: str = ""
-    github_full_name_lower: str = Field(default="", index=True)
-    repo_subpath: str = ""
-    package_registry: str = ""
-    package_name: str = ""
-    downloads: int = 0
-    registry_stars: int = 0
-    tools_count: int = 0
-    remotes_count: int = 0
-    is_official: bool = Field(default=False, index=True)
-    is_deprecated: bool = False
-    attributes_json: str = "[]"
-    updated_at: datetime = Field(default_factory=utcnow)
+
+    source: str = Field(primary_key=True, description="Directory source slug (official_mcp, glama, pulsemcp, mcpso, anthropic_official, openai_official, skills_sh, agentic_awesome_skills)")
+    external_id: str = Field(primary_key=True, description="Source-unique listing identifier")
+    listing_type: str = Field(default="mcp_server", index=True, description="Normalized entity type: mcp_server, skill, plugin, or connector")
+    name: str = Field(default="", index=True, description="Listing slug or package name")
+    title: str = Field(default="", description="Human-readable listing title")
+    version: str = Field(default="", description="Published semantic version if provided by registry")
+    description: str = Field(default="", description="Listing summary description (max 1,000 chars)")
+    canonical_url: str = Field(default="", description="Canonical directory page URL (preserves glama_url for Glama API attribution)")
+    repo_url: str = Field(default="", description="Raw source code repository URL reported by the directory")
+    github_full_name_lower: str = Field(default="", index=True, description="Normalized lowercase GitHub owner/repo join key (empty if non-GitHub)")
+    repo_subpath: str = Field(default="", description="Monorepo subdirectory path (e.g., src/filesystem or plugins/figma)")
+    package_registry: str = Field(default="", description="Distribution registry name (e.g., npm, pypi, oci)")
+    package_name: str = Field(default="", description="Installable package identifier")
+    downloads: int = Field(default=0, description="Reported package download count or skill install count")
+    registry_stars: int = Field(default=0, description="GitHub stars reported by the external directory")
+    tools_count: int = Field(default=0, description="Number of MCP tools introspected/exposed by this server")
+    remotes_count: int = Field(default=0, description="Number of hosted remote MCP endpoints declared")
+    is_official: bool = Field(default=False, index=True, description="True if first-party official or vendor-curated listing")
+    is_deprecated: bool = Field(default=False, description="True if upstream catalog is marked deprecated (e.g., openai/skills)")
+    attributes_json: str = Field(default="[]", description="JSON array of normalized directory tags, categories, or manifest paths")
+    updated_at: datetime = Field(default_factory=utcnow, description="UTC timestamp of last ingestion")
 
 
-# --- GOLD LAYER ---
+# ==============================================================================
+# GOLD LAYER — Denormalized analytics mart persisted in SQLite + Parquet
+# ==============================================================================
 class GoldAgentRepoMart(SQLModel, table=True):
+    """Analysis-ready denormalized mart: 1 row per active non-fork AI-agent GitHub repository."""
+
     __tablename__ = "gold_agent_repo_mart"
     __table_args__ = (Index("ix_gold_cat_score", "primary_category", "ecosystem_score"),)
-    repo_id: int = Field(primary_key=True, foreign_key="silver_repo.id")
-    full_name: str = Field(index=True)
-    primary_category: str = Field(default="general-ai-agent", index=True)
-    categories_json: str = "[]"
-    stars: int = Field(default=0, index=True)
-    stars_per_day: float = 0.0
-    fork_ratio: float = 0.0
-    age_days: float = -1.0
-    days_since_push: float = -1.0
-    is_active_90d: bool = Field(default=False, index=True)
-    language: str = ""
-    license_spdx: str = ""
-    has_license: bool = False
-    has_readme: bool = False
-    readme_chars: int = 0
-    registry_source_count: int = Field(default=0, index=True)
-    has_official_listing: bool = Field(default=False, index=True)
-    total_listings: int = 0
-    total_downloads: int = 0
-    total_tools: int = 0
-    total_remotes: int = 0
-    sources_json: str = "[]"
-    glama_urls_json: str = "[]"
-    ecosystem_score: float = Field(default=0.0, index=True)
-    discovery_source: str = ""
-    built_at: datetime = Field(default_factory=utcnow)
+
+    repo_id: int = Field(primary_key=True, foreign_key="silver_repo.id", description="Foreign key to silver_repo.id")
+    full_name: str = Field(index=True, description="Case-preserved GitHub owner/repo")
+    primary_category: str = Field(default="general-ai-agent", index=True, description="Primary auto-classified agentic taxonomy bucket")
+    categories_json: str = Field(default="[]", description="JSON array of all matched multi-label taxonomy buckets")
+    stars: int = Field(default=0, index=True, description="GitHub stargazers count")
+    stars_per_day: float = Field(default=0.0, description="Bayesian-damped star velocity: stars / (age_days + 30)")
+    fork_ratio: float = Field(default=0.0, description="Developer adoption ratio: min(forks / max(stars, 1), 1.0)")
+    age_days: float = Field(default=-1.0, description="Repository age in days since created_at (-1 if unknown)")
+    days_since_push: float = Field(default=-1.0, description="Days elapsed since last Git push (-1 if unknown)")
+    is_active_90d: bool = Field(default=False, index=True, description="True if repository received a push within the last 90 days")
+    language: str = Field(default="", description="Primary programming language")
+    license_spdx: str = Field(default="", description="SPDX license identifier")
+    has_license: bool = Field(default=False, description="True if repository has a valid non-NOASSERTION SPDX license")
+    has_readme: bool = Field(default=False, description="True if README markdown is cached in SilverRepoReadme")
+    readme_chars: int = Field(default=0, description="Untruncated character length of the repository README")
+    registry_source_count: int = Field(default=0, index=True, description="Distinct external directories listing this repository (0-8)")
+    has_official_listing: bool = Field(default=False, index=True, description="True if listed in any official/curated directory")
+    total_listings: int = Field(default=0, description="Total listings across directories (may exceed source count for monorepos)")
+    total_downloads: int = Field(default=0, description="Aggregated package downloads / skill installs across all directories")
+    total_tools: int = Field(default=0, description="Aggregated MCP tools exposed across directory listings")
+    total_remotes: int = Field(default=0, description="Aggregated remote MCP endpoints declared across directory listings")
+    sources_json: str = Field(default="[]", description="JSON array of external directory slugs where this repository appears")
+    glama_urls_json: str = Field(default="[]", description="JSON array of canonical Glama listing URLs for API license attribution")
+    ecosystem_score: float = Field(default=0.0, index=True, description="7-factor composite ranking score in [0, 1]")
+    discovery_source: str = Field(default="", description="Origin: github_topic or registry_backfill")
+    built_at: datetime = Field(default_factory=utcnow, description="UTC timestamp when this Gold mart snapshot was materialized")
 
 
 def init_and_upgrade_alembic() -> AlembicConfig:
+    seed_kaggle_input_db()
     versions_dir = ALEMBIC_DIR / "versions"
     versions_dir.mkdir(parents=True, exist_ok=True)
     ini_path = ALEMBIC_DIR / "alembic.ini"
@@ -226,20 +295,12 @@ def init_and_upgrade_alembic() -> AlembicConfig:
     cfg.set_main_option("script_location", str(ALEMBIC_DIR))
     cfg.set_main_option("sqlalchemy.url", DB_URL)
 
-    # Deterministic baseline revision ID: autogenerates the exact diff against any mounted
-    # prior DB (emitting ONLY missing tables/columns) and ALWAYS executes `upgrade head`
-    # via SQLite batch mode so newly added columns migrate seamlessly on Run 2+.
     baseline_rev = "0001_medallion"
     if not list(versions_dir.glob(f"{baseline_rev}_*.py")):
         if inspect(engine).has_table("alembic_version"):
             with engine.begin() as conn:
                 conn.execute(text("DELETE FROM alembic_version;"))
-        command.revision(
-            cfg,
-            rev_id=baseline_rev,
-            message="sync_medallion_bronze_silver_gold",
-            autogenerate=True,
-        )
+        command.revision(cfg, rev_id=baseline_rev, message="sync_medallion_bronze_silver_gold", autogenerate=True)
     command.upgrade(cfg, "head")
     SQLModel.metadata.create_all(engine)
     create_analytical_views()
@@ -311,11 +372,11 @@ def finalize_sqlite_for_export() -> None:
 
 
 def is_cache_fresh(session: Session, cache_key: str, ttl_hours: float = 24.0) -> bool:
-    """TTL-aware resumability: skips recently fetched keys, refreshes expired ones on scheduled cron runs."""
     log = session.get(BronzeFetchLog, cache_key)
     if log is None or log.fetched_at is None:
         return False
     fetched = ensure_utc(log.fetched_at)
+    assert fetched is not None
     return (utcnow() - fetched) < timedelta(hours=ttl_hours)
 
 
@@ -355,7 +416,7 @@ def parse_github_repo_url(url: str | None) -> tuple[str, str]:
     return f"{owner}/{repo}", subpath
 
 
-def upsert_bronze(session: Session, source: str, external_id: str, endpoint: str, payload) -> bool:
+def upsert_bronze(session: Session, source: str, external_id: str, endpoint: str, payload: object) -> bool:
     raw_str = json.dumps(payload, ensure_ascii=False, default=str) if not isinstance(payload, str) else payload
     h = payload_sha256(raw_str)
     existing = session.get(BronzeSourcePayload, (source, external_id))
@@ -380,7 +441,6 @@ def upsert_silver_repo(session: Session, raw: dict, discovery_source: str = "git
 
     existing = session.get(SilverRepo, repo_id)
     if existing is None:
-        # Handle GitHub rename/transfer collision on unique full_name_lower safely
         collision = session.exec(select(SilverRepo).where(SilverRepo.full_name_lower == full_lower)).first()
         if collision is not None:
             collision.full_name_lower = f"{collision.full_name_lower}#stale_{collision.id}"
@@ -407,7 +467,7 @@ def upsert_silver_repo(session: Session, raw: dict, discovery_source: str = "git
     else:
         existing.full_name = full_name
         existing.full_name_lower = full_lower
-        existing.description = (raw.get("description") or existing.description)[:1000]
+        existing.description = clean_desc or existing.description
         existing.stars = int(raw.get("stargazers_count", existing.stars))
         existing.forks = int(raw.get("forks_count", existing.forks))
         existing.open_issues = int(raw.get("open_issues_count", existing.open_issues))

@@ -1,37 +1,79 @@
 [build-system]
-requires = ["setuptools>=68.0"]
-build-backend = "setuptools.build_meta"
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
 
 [project]
 name = "agent-resources-db"
-version = "0.1.0"
-description = "Medallion Lakehouse pipeline (Bronze/Silver/Gold) aggregating AI agent repos, skills, plugins, and MCP servers from GitHub + 8 official & community directories into a scheduled Kaggle Dataset."
+version = "0.2.0"
+description = "Extensible Medallion Lakehouse (Bronze/Silver/Gold) aggregating AI agent repos, MCP servers, skills, and plugins across 9+ pluggable sources into a scheduled Kaggle Dataset."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 dependencies = [
-    "httpx>=0.28.0",
+    "httpx[http2]>=0.28.0",
     "curl-cffi>=0.10.0",
+    "pydantic>=2.10.0",
+    "pandera[polars]>=0.22.0",
+    "sqlmodel>=0.0.24",
+    "alembic>=1.14.0",
+    "polars>=1.20.0",
+    "numpy>=2.0.0",
     "loguru>=0.7.3",
     "tenacity>=9.0.0",
     "tqdm>=4.67.0",
-    "numpy>=2.0.0",
-    "polars>=1.20.0",
-    "sqlmodel>=0.0.24",
-    "alembic>=1.14.0",
+    "nest-asyncio>=1.6.0",
 ]
 
 [project.optional-dependencies]
 stealth = [
     "crawlee[playwright]>=0.6.0",
     "camoufox[geoip]>=0.4.0",
-    "nest-asyncio>=1.6.0",
-]
-dev = [
-    "kaggle>=1.7.0",
-    "ruff>=0.9.0",
-    "pytest>=8.3.0",
 ]
 
-[tool.setuptools.packages.find]
-where = ["src"]
+[project.scripts]
+agent-resources = "agent_resources.__main__:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-cov>=6.0.0",
+    "hypothesis>=6.120.0",
+    "ty>=0.0.1a1",
+    "ruff>=0.9.0",
+    "kaggle>=1.7.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/agent_resources"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501", "E712"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --cov=agent_resources --cov-report=term-missing --cov-fail-under=90"
+markers = [
+    "unit: fast isolated unit and parametrized tests",
+    "property: hypothesis property-based fuzz tests",
+    "e2e: offline end-to-end Medallion SQLite/Pandera smoke tests",
+]
+
+[tool.coverage.run]
+source = ["src/agent_resources"]
+branch = true
+omit = ["src/agent_resources/__main__.py"]
+
+[tool.coverage.report]
+fail_under = 90
+show_missing = true
+precision = 1
+exclude_lines = [
+    "pragma: no cover",
+    "if TYPE_CHECKING:",
+    "if __name__ == .__main__.:",
+]

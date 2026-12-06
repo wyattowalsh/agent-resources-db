@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import re
 import uuid
 from datetime import datetime
 
@@ -12,10 +11,21 @@ from sqlalchemy import delete as sa_delete
 from sqlalchemy import text
 from sqlmodel import Session, select
 
-from .clients import DB_PATH, IS_COLAB, IS_KAGGLE, WORK_DIR, close_all_clients, logger, utcnow
+from .clients import (
+    DB_PATH,
+    IS_COLAB,
+    IS_KAGGLE,
+    KAGGLE_DATASET_SLUG,
+    WORK_DIR,
+    close_all_clients,
+    logger,
+    payload_sha256,
+    utcnow,
+)
 from .github_ingest import minmax
 from .models import (
     BronzePipelineRun,
+    DataQualityReport,
     GoldAgentRepoMart,
     SilverRegistryListing,
     SilverRepo,
@@ -25,39 +35,182 @@ from .models import (
     engine,
     finalize_sqlite_for_export,
 )
+from .plugins import (
+    SOURCE_REGISTRY,
+    MetricSpec,
+    TaxonomyRule,
+    classify_with_registry,
+    compute_metrics_and_score,
+    list_metrics,
+    list_sources,
+    register_metric,
+    register_taxonomy_rule,
+)
+from .schemas import validate_gold_mart, validate_topic_mart
 
-ALL_SOURCES = (
+DEFAULT_SOURCES: tuple[str, ...] = (
     "official_mcp", "glama", "pulsemcp", "mcpso",
     "anthropic_official", "openai_official", "skills_sh", "agentic_awesome_skills",
 )
 
-TAXONOMY_RULES: list[tuple[str, re.Pattern]] = [
-    ("mcp-server", re.compile(r"(mcp-server|model-context-protocol|\bmcp\b)", re.I)),
-    ("agent-skills", re.compile(r"(agent-skill|claude-skill|codex-skill|cursor-skill|openclaw-skill|skill-md|awesome-skills)", re.I)),
-    ("agent-plugin", re.compile(r"(agent-plugin|claude-code-plugin|codex-plugin|openclaw-plugin|hermes-plugin)", re.I)),
-    ("agent-harness", re.compile(r"(agent-harness|harness-engineering|meta-harness|loop-engineering)", re.I)),
-    ("coding-agent", re.compile(r"(coding-agent|claude-code|ai-coding|opencode|pi-coding|spec-driven)", re.I)),
-    ("computer-browser-use", re.compile(r"(computer-use|browser-use|browser-agent|gui-agent|cua\b)", re.I)),
-    ("memory-context", re.compile(r"(agent-memory|ai-memory|long-term-memory|context-engineering|agentic-rag)", re.I)),
-    ("protocol-a2a", re.compile(r"(a2a-protocol|agent2agent|\ba2a\b)", re.I)),
-    ("agent-framework", re.compile(r"(agent-framework|multi-agent|agent-orchestration|autonomous-agent)", re.I)),
-]
+
+def active_sources() -> tuple[str, ...]:
+    """Return built-in sources plus any dynamically registered custom source plugins."""
+    ordered = list(DEFAULT_SOURCES)
+    for name in SOURCE_REGISTRY:
+        if name not in ordered:
+            ordered.append(name)
+    return tuple(ordered)
+
+
+# Register default taxonomy rules (extensible at runtime via register_taxonomy_rule)
+for _rule in (
+    TaxonomyRule(
+        category="mcp-server",
+        priority=10,
+        pattern=r"(mcp-server|model-context-protocol|\bmcp\b)",
+        listing_type_triggers=("mcp_server",),
+        description="Model Context Protocol servers, gateways, and MCP tool integrations.",
+    ),
+    TaxonomyRule(
+        category="agent-skills",
+        priority=20,
+        pattern=r"(agent-skill|claude-skill|codex-skill|cursor-skill|openclaw-skill|skill-md|awesome-skills)",
+        listing_type_triggers=("skill",),
+        description="Reusable agent skills, SKILL.md playbooks, and capability packs.",
+    ),
+    TaxonomyRule(
+        category="agent-plugin",
+        priority=30,
+        pattern=r"(agent-plugin|claude-code-plugin|codex-plugin|openclaw-plugin|hermes-plugin)",
+        listing_type_triggers=("plugin",),
+        description="Installable plugins and marketplace extensions for AI coding/agent platforms.",
+    ),
+    TaxonomyRule(
+        category="agent-harness",
+        priority=40,
+        pattern=r"(agent-harness|harness-engineering|meta-harness|loop-engineering)",
+        description="Execution harnesses, evaluation loops, and sandboxed agent runtimes.",
+    ),
+    TaxonomyRule(
+        category="coding-agent",
+        priority=50,
+        pattern=r"(coding-agent|claude-code|ai-coding|opencode|pi-coding|spec-driven)",
+        description="Autonomous coding assistants, IDE agents, and software engineering workflows.",
+    ),
+    TaxonomyRule(
+        category="computer-browser-use",
+        priority=60,
+        pattern=r"(computer-use|browser-use|browser-agent|gui-agent|cua\b)",
+        description="GUI, desktop, and browser automation agents.",
+    ),
+    TaxonomyRule(
+        category="memory-context",
+        priority=70,
+        pattern=r"(agent-memory|ai-memory|long-term-memory|context-engineering|agentic-rag)",
+        description="Long-term memory layers, context engineering, and agentic RAG stores.",
+    ),
+    TaxonomyRule(
+        category="protocol-a2a",
+        priority=80,
+        pattern=r"(a2a-protocol|agent2agent|\ba2a\b)",
+        description="Agent-to-Agent (A2A) interoperability protocols and multi-agent messaging.",
+    ),
+    TaxonomyRule(
+        category="agent-framework",
+        priority=90,
+        pattern=r"(agent-framework|multi-agent|agent-orchestration|autonomous-agent)",
+        description="General-purpose multi-agent orchestration frameworks and SDKs.",
+    ),
+):
+    register_taxonomy_rule(_rule)
+
+
+# Register default 7-factor ecosystem scoring metrics (weights auto-normalize to 1.0)
+@register_metric(
+    MetricSpec(
+        name="stars_log",
+        weight=0.30,
+        description="Min-max normalized log1p(GitHub stars) measuring overall developer adoption.",
+    )
+)
+def _metric_stars_log(df: pl.DataFrame, ctx: dict[str, np.ndarray]) -> np.ndarray:
+    return minmax(np.log1p(ctx["stars"]))
+
+
+@register_metric(
+    MetricSpec(
+        name="velocity_log",
+        weight=0.15,
+        description="Min-max normalized log1p(Bayesian-damped stars/day) capturing sustained momentum.",
+    )
+)
+def _metric_velocity_log(df: pl.DataFrame, ctx: dict[str, np.ndarray]) -> np.ndarray:
+    return minmax(np.log1p(ctx["stars_per_day"]))
+
+
+@register_metric(
+    MetricSpec(
+        name="downloads_log",
+        weight=0.15,
+        description="Min-max normalized log1p(package downloads & skill installs) across registries.",
+    )
+)
+def _metric_downloads_log(df: pl.DataFrame, ctx: dict[str, np.ndarray]) -> np.ndarray:
+    return minmax(np.log1p(ctx["total_downloads"]))
+
+
+@register_metric(
+    MetricSpec(
+        name="registry_breadth",
+        weight=0.15,
+        description="Min-max normalized count of distinct external directories listing the repository.",
+    )
+)
+def _metric_registry_breadth(df: pl.DataFrame, ctx: dict[str, np.ndarray]) -> np.ndarray:
+    return minmax(ctx["registry_source_count"])
+
+
+@register_metric(
+    MetricSpec(
+        name="official_boost",
+        weight=0.10,
+        description="Binary boost (1.0) when listed in any official Anthropic, OpenAI, or MCP catalog.",
+    )
+)
+def _metric_official_boost(df: pl.DataFrame, ctx: dict[str, np.ndarray]) -> np.ndarray:
+    return ctx["has_official_listing"]
+
+
+@register_metric(
+    MetricSpec(
+        name="freshness",
+        weight=0.10,
+        description="Exponential push recency decay exp(-days_since_push / 120).",
+    )
+)
+def _metric_freshness(df: pl.DataFrame, ctx: dict[str, np.ndarray]) -> np.ndarray:
+    return ctx["freshness"]
+
+
+@register_metric(
+    MetricSpec(
+        name="license_bonus",
+        weight=0.05,
+        description="Binary signal (1.0) when the repository declares a recognized SPDX license.",
+    )
+)
+def _metric_license_bonus(df: pl.DataFrame, ctx: dict[str, np.ndarray]) -> np.ndarray:
+    return ctx["has_license"]
 
 
 def classify_repo(topics_json: str, desc: str, listing_types: list[str]) -> tuple[str, list[str]]:
-    text_blob = f"{topics_json} {desc or ''}"
-    matched = [label for label, rx in TAXONOMY_RULES if rx.search(text_blob)]
-    if "mcp_server" in listing_types and "mcp-server" not in matched:
-        matched.insert(0, "mcp-server")
-    if "skill" in listing_types and "agent-skills" not in matched:
-        matched.append("agent-skills")
-    if "plugin" in listing_types and "agent-plugin" not in matched:
-        matched.append("agent-plugin")
-    return (matched[0] if matched else "general-ai-agent"), (matched or ["general-ai-agent"])
+    """Classify a repository into primary and secondary categories using the extensible taxonomy registry."""
+    return classify_with_registry(topics_json, desc, listing_types)
 
 
 def run_data_quality_gates(gold_df: pl.DataFrame) -> dict:
-    """Runs automated DQ assertions before packaging the Kaggle Dataset."""
+    """Runs automated DQ assertions + Pandera Polars schema validation before packaging the Kaggle Dataset."""
     dup_repos = gold_df.height - gold_df["full_name_lower"].n_unique() if gold_df.height else 0
     archived_leaks = int(gold_df.filter(pl.col("is_archived") | pl.col("is_fork")).height) if gold_df.height else 0
     glama_missing_url = (
@@ -68,23 +221,33 @@ def run_data_quality_gates(gold_df: pl.DataFrame) -> dict:
     with engine.connect() as conn:
         fk_violations = len(conn.execute(text("PRAGMA foreign_key_check;")).fetchall())
 
+    pandera_ok = True
+    if gold_df.height > 0:
+        try:
+            validate_gold_mart(gold_df)
+        except Exception as exc:
+            pandera_ok = False
+            logger.error(f"Pandera GoldAgentRepoMartSchema validation failed: {exc}")
+
     source_coverage = {
-        s: int(gold_df.filter(pl.col(f"is_on_{s}")).height) if gold_df.height else 0
-        for s in ALL_SOURCES
+        s: int(gold_df.filter(pl.col(f"is_on_{s}")).height) if (gold_df.height and f"is_on_{s}" in gold_df.columns) else 0
+        for s in active_sources()
     }
-    passed = (dup_repos == 0) and (archived_leaks == 0) and (glama_missing_url == 0) and (fk_violations == 0)
-    report = {
-        "passed": passed,
-        "checked_at": utcnow().isoformat(),
-        "gold_repo_count": int(gold_df.height),
-        "duplicate_full_name_lower": int(dup_repos),
-        "archived_or_fork_leaks": archived_leaks,
-        "glama_missing_attribution_url": glama_missing_url,
-        "sqlite_fk_violations": fk_violations,
-        "source_coverage": source_coverage,
-    }
+    passed = (dup_repos == 0) and (archived_leaks == 0) and (glama_missing_url == 0) and (fk_violations == 0) and pandera_ok
+    report_obj = DataQualityReport(
+        passed=passed,
+        checked_at=utcnow().isoformat(),
+        gold_repo_count=int(gold_df.height),
+        duplicate_full_name_lower=int(dup_repos),
+        archived_or_fork_leaks=archived_leaks,
+        glama_missing_attribution_url=glama_missing_url,
+        sqlite_fk_violations=fk_violations,
+        pandera_gold_valid=pandera_ok,
+        source_coverage=source_coverage,
+    )
+    report = report_obj.model_dump()
     if passed:
-        logger.success(f"Data Quality Gates PASSED (0 dups, 0 leaks, 0 FK violations, 100% Glama attribution)")
+        logger.success("Data Quality Gates + Pandera PASSED (0 dups, 0 leaks, 0 FK violations, 100% Glama attribution)")
     else:
         logger.error(f"Data Quality Gates FAILED: {report}")
     return report
@@ -187,7 +350,7 @@ def build_gold_marts(
         .with_columns(
             (pl.col("readme_chars") > 0).alias("has_readme"),
             ((pl.col("license_spdx") != "") & (pl.col("license_spdx") != "NOASSERTION")).alias("has_license"),
-            *[pl.col("sources").list.contains(s).alias(f"is_on_{s}") for s in ALL_SOURCES],
+            *[pl.col("sources").list.contains(s).alias(f"is_on_{s}") for s in active_sources()],
         )
     )
 
@@ -216,19 +379,20 @@ def build_gold_marts(
     is_active_90d = np.isfinite(push_days) & (push_days <= 90.0)
     freshness = np.where(np.isfinite(push_days), np.exp(-push_days / 120.0), 0.0)
 
-    eco_score = np.round(
-        0.30 * minmax(np.log1p(stars_arr))
-        + 0.15 * minmax(np.log1p(stars_per_day))
-        + 0.15 * minmax(np.log1p(dl_arr))
-        + 0.15 * minmax(reg_arr)
-        + 0.10 * off_arr
-        + 0.10 * freshness
-        + 0.05 * lic_arr,
-        4,
-    )
+    metric_ctx = {
+        "stars": stars_arr,
+        "forks": forks_arr,
+        "stars_per_day": stars_per_day,
+        "total_downloads": dl_arr,
+        "registry_source_count": reg_arr,
+        "has_official_listing": off_arr,
+        "freshness": freshness,
+        "has_license": lic_arr,
+    }
+    eco_score, extra_metric_cols = compute_metrics_and_score(gold_df, metric_ctx)
 
     primaries, all_cats = [], []
-    for tj, desc, ltypes in zip(gold_df["topics_json"].to_list(), gold_df["description"].to_list(), gold_df["listing_types"].to_list()):
+    for tj, desc, ltypes in zip(gold_df["topics_json"].to_list(), gold_df["description"].to_list(), gold_df["listing_types"].to_list(), strict=True):
         p, cats = classify_repo(tj, desc, ltypes or [])
         primaries.append(p)
         all_cats.append(cats)
@@ -242,6 +406,7 @@ def build_gold_marts(
         pl.Series("stars_per_day", stars_per_day),
         pl.Series("fork_ratio", fork_ratio),
         pl.Series("ecosystem_score", eco_score),
+        *[pl.Series(col_name, vals) for col_name, vals in extra_metric_cols.items()],
     ).sort(["ecosystem_score", "stars"], descending=True)
 
     # Atomic bulk rebuild of GoldAgentRepoMart using add_all (5-10x faster than merge)
@@ -306,7 +471,12 @@ def build_gold_marts(
     gold_df.write_parquet(WORK_DIR / "gold_agent_repo_mart.parquet")
     gap_mart_df.write_parquet(WORK_DIR / "gold_registry_gap_mart.parquet")
     if topic_rows:
-        pl.DataFrame(topic_rows).write_parquet(WORK_DIR / "gold_topic_governance_mart.parquet")
+        topic_df = pl.DataFrame(topic_rows)
+        try:
+            validate_topic_mart(topic_df)
+        except Exception as exc:
+            logger.warning(f"Topic governance Pandera check warning: {exc}")
+        topic_df.write_parquet(WORK_DIR / "gold_topic_governance_mart.parquet")
     if rm_full_rows:
         pl.DataFrame(rm_full_rows).join(
             gold_df.select(["id", "full_name", "primary_category", "stars", "ecosystem_score"]),
@@ -318,6 +488,21 @@ def build_gold_marts(
         WORK_DIR / "gold_agent_repo_mart.csv"
     )
 
+    # Prepare connected Kaggle Dataset metadata right in WORK_DIR
+    dataset_meta = {
+        "title": "AI Agent Resources DB (GitHub + MCP + Skills Medallion)",
+        "id": KAGGLE_DATASET_SLUG,
+        "licenses": [{"name": "MIT"}],
+        "subtitle": "Daily-updated Medallion SQLite + Parquet catalog of AI agent repos, MCP servers, skills, and plugins.",
+        "description": (
+            "Continuously refreshed Medallion (Bronze/Silver/Gold) SQLite database and Parquet marts "
+            "aggregating AI agent GitHub repositories merged with Official MCP Registry, Glama.ai, "
+            "PulseMCP, Anthropic Official, OpenAI Official, skills.sh, mcp.so, and sickn33/agentic-awesome-skills. "
+            "Attribution: MCP directory data includes records from Glama (https://glama.ai) with canonical glama_url links preserved."
+        ),
+    }
+    (WORK_DIR / "dataset-metadata.json").write_text(json.dumps(dataset_meta, indent=2), encoding="utf-8")
+
     finalize_sqlite_for_export()
     close_all_clients()
 
@@ -326,8 +511,26 @@ def build_gold_marts(
     cat_counts = dict(gold_df.group_by("primary_category").len().sort("len", descending=True).iter_rows())
     db_mb = round(DB_PATH.stat().st_size / (1024 * 1024), 2) if DB_PATH.exists() else 0.0
 
+    artifact_files = [
+        "agent_resources_medallion.db",
+        "gold_agent_repo_mart.parquet",
+        "gold_agent_repo_mart.csv",
+        "gold_registry_gap_mart.parquet",
+        "gold_topic_governance_mart.parquet",
+        "silver_repo_readmes.parquet",
+        "dataset-metadata.json",
+    ]
+    artifact_manifest = {
+        fname: {
+            "size_mb": round((WORK_DIR / fname).stat().st_size / (1024 * 1024), 3),
+            "sha256_prefix": payload_sha256((WORK_DIR / fname).read_bytes().hex()[:4096])[:12],
+        }
+        for fname in artifact_files
+        if (WORK_DIR / fname).exists()
+    }
+
     manifest = {
-        "schema_version": "1.1.0",
+        "schema_version": "2.0.0",
         "alembic_revision": "0001_medallion",
         "run_id": run_id,
         "runtime": runtime_name,
@@ -338,6 +541,9 @@ def build_gold_marts(
         "category_counts": cat_counts,
         "top_languages": top_langs,
         "top_licenses": top_lics,
+        "registered_sources": [s.model_dump() for s in list_sources()],
+        "registered_metrics": [m.model_dump() for m in list_metrics()],
+        "artifacts": artifact_manifest,
         "attribution": "MCP directory data includes records from Glama (https://glama.ai); canonical glama_url links are preserved per the Glama API Data License.",
         "data_quality": dq_report,
     }

@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlparse
 
+import httpx
 import polars as pl
 from sqlmodel import Session, select
 from tqdm.auto import tqdm
@@ -14,6 +15,9 @@ from tqdm.auto import tqdm
 from .clients import (
     ENABLE_CAMOUFOX_FALLBACK,
     GLAMA_API_KEY,
+    PUBLIC_JSON_HEADERS,
+    AdaptiveRateController,
+    async_http2_map,
     gh_get,
     gh_get_raw,
     glama_get,
@@ -21,12 +25,71 @@ from .clients import (
     official_mcp_get,
     payload_sha256,
     pulsemcp_get,
-    skills_sh_search,
+    run_async,
     stealth_browser_fetch,
     stealth_get_text,
     utcnow,
 )
 from .models import BronzeFetchLog, SilverRegistryListing, engine, is_cache_fresh, parse_github_repo_url, upsert_bronze
+from .plugins import SOURCE_REGISTRY, SourceSpec
+
+# Register metadata for all 8 built-in external sources in SOURCE_REGISTRY
+for _spec in (
+    SourceSpec(
+        name="official_mcp",
+        label="Official MCP Registry",
+        group="mcp_registry",
+        is_official=True,
+        description="Unauthenticated Official Model Context Protocol server registry + reference monorepo.",
+    ),
+    SourceSpec(
+        name="glama",
+        label="Glama.ai MCP Directory",
+        group="mcp_registry",
+        requires_secret="GLAMA_API_KEY",
+        attribution_url="https://glama.ai",
+        description="Glama.ai /v1/servers MCP directory with canonical glama_url license attribution.",
+    ),
+    SourceSpec(
+        name="pulsemcp",
+        label="PulseMCP Directory",
+        group="mcp_registry",
+        description="Credential-free PulseMCP public /v0beta/servers catalog.",
+    ),
+    SourceSpec(
+        name="anthropic_official",
+        label="Anthropic Official Directories",
+        group="directory_catalog",
+        is_official=True,
+        description="Anthropic official claude-plugins-official and skills GitHub catalogs.",
+    ),
+    SourceSpec(
+        name="openai_official",
+        label="OpenAI Official Directories",
+        group="directory_catalog",
+        is_official=True,
+        description="OpenAI official plugins catalog (active) and legacy skills catalog (deprecated).",
+    ),
+    SourceSpec(
+        name="agentic_awesome_skills",
+        label="sickn33/agentic-awesome-skills",
+        group="directory_catalog",
+        description="Curated catalog of 3,288+ reusable SKILL.md agent playbooks.",
+    ),
+    SourceSpec(
+        name="skills_sh",
+        label="skills.sh Search Index",
+        group="directory_catalog",
+        description="Credential-free concurrent HTTP/2 sweep of skills.sh /api/search.",
+    ),
+    SourceSpec(
+        name="mcpso",
+        label="mcp.so Directory",
+        group="directory_catalog",
+        description="Tier-2 curl_cffi Chrome TLS sitemap discovery (with optional Tier-3 Camoufox fallback).",
+    ),
+):
+    SOURCE_REGISTRY[_spec.name] = (_spec, lambda **_kw: None)
 
 _SITEMAP_LOC_RE = re.compile(r"<loc>\s*([^<\s]+)\s*</loc>", re.IGNORECASE)
 
@@ -368,15 +431,28 @@ def run_directories_and_skills(
         )
         logger.info(f"GitHub catalogs -> Anthropic={a1+a2} | OpenAI={o1+o2} | MCP-Ref={m_ref} | sickn33={aas}")
 
-        # 7) skills.sh (100% credential-free /api/search sweep used by `npx skills find`)
+        # 7) skills.sh (100% credential-free /api/search concurrent HTTP/2 sweep)
+        pending_queries = [
+            q for q in SKILLS_SH_SEED_QUERIES
+            if force_refetch or not is_cache_fresh(session, f"skills_sh:search:{q}", ttl_hours=ttl_hours)
+        ]
         skills_added = 0
-        for q in tqdm(SKILLS_SH_SEED_QUERIES, desc="skills.sh /api/search (public)"):
-            ckey = f"skills_sh:search:{q}"
-            if not force_refetch and is_cache_fresh(session, ckey, ttl_hours=ttl_hours):
-                continue
-            try:
-                payload = skills_sh_search(q, limit=100)
-                batch = payload.get("skills") or [] if isinstance(payload, dict) else []
+        if pending_queries:
+            skills_ctrl = AdaptiveRateController(max_concurrency=6, base_delay_s=0.08)
+
+            async def _fetch_skill_q(client: httpx.AsyncClient, q: str) -> dict:
+                resp = await client.get("/api/search", params={"q": q, "limit": 100})
+                resp.raise_for_status()
+                return resp.json()
+
+            sk_results = run_async(
+                async_http2_map(pending_queries, "https://skills.sh", PUBLIC_JSON_HEADERS, _fetch_skill_q, skills_ctrl, desc="skills.sh /api/search (HTTP/2)")
+            )
+            for q, payload, exc in sk_results:
+                if exc is not None or not isinstance(payload, dict):
+                    logger.warning(f"skills.sh search '{q}' failed ({type(exc).__name__}: {exc})")
+                    continue
+                batch = payload.get("skills") or []
                 for sk in batch:
                     src = str(sk.get("source") or sk.get("topSource") or "")
                     sk_name = str(sk.get("name") or sk.get("skillId") or sk.get("id") or "")
@@ -398,11 +474,8 @@ def run_directories_and_skills(
                         )
                     )
                     skills_added += 1
-                session.merge(BronzeFetchLog(cache_key=ckey, source="skills_sh", endpoint="/api/search", item_count=len(batch)))
-                session.commit()
-                time.sleep(0.15)
-            except Exception as e:
-                logger.warning(f"skills.sh search '{q}' failed ({type(e).__name__}: {e})")
+                session.merge(BronzeFetchLog(cache_key=f"skills_sh:search:{q}", source="skills_sh", endpoint="/api/search", item_count=len(batch)))
+            session.commit()
         logger.info(f"skills.sh /api/search -> +{skills_added} skill listings")
 
         # 8) mcp.so Discovery (Tier-2 curl_cffi TLS impersonation -> optional Tier-3 Crawlee+Camoufox)

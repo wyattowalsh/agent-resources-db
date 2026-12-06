@@ -1,0 +1,78 @@
+"""High-level Medallion pipeline orchestrator used by both Kaggle notebooks and the CLI."""
+from __future__ import annotations
+
+import polars as pl
+
+from .clients import logger, utcnow
+from .github_ingest import run_backfill_and_readmes, run_github_discovery_and_pruning
+from .gold import build_gold_marts, run_stage
+from .models import PipelineConfig, init_and_upgrade_alembic
+from .plugins import load_external_plugins, run_registered_sources
+from .registry_ingest import run_directories_and_skills, run_mcp_registries
+
+
+def run_pipeline(config: PipelineConfig | None = None) -> tuple[pl.DataFrame, dict[str, str]]:
+    """Execute the full fault-isolated Bronze -> Silver -> Gold Medallion pipeline.
+
+    Discovers any third-party plugins exposed via the ``agent_resources.plugins``
+    entry-point group and executes custom-group source plugins alongside built-in stages.
+    """
+    cfg = config or PipelineConfig()
+    started = utcnow()
+    stage_errors: dict[str, str] = {}
+
+    load_external_plugins()
+    init_and_upgrade_alembic()
+
+    if not cfg.skip_github:
+        run_stage(
+            "github_discovery_pruning",
+            run_github_discovery_and_pruning,
+            stage_errors,
+            pages_per_seed=cfg.github_pages_per_seed,
+            top_candidates=cfg.top_topic_candidates,
+            harvest_top_k=cfg.harvest_top_k_topics,
+            min_stars=cfg.min_repo_stars,
+            ttl_hours=cfg.github_topic_ttl_hours,
+            force_refetch=cfg.force_refetch,
+        )
+
+    if not cfg.skip_registries:
+        run_stage(
+            "mcp_registries",
+            run_mcp_registries,
+            stage_errors,
+            official_max_pages=cfg.official_mcp_max_pages,
+            glama_max_pages=cfg.glama_max_pages,
+            pulsemcp_max_pages=cfg.pulsemcp_max_pages,
+            ttl_hours=cfg.registry_ttl_hours,
+            reset_cursors=cfg.force_refetch,
+        )
+        run_stage(
+            "directories_and_skills",
+            run_directories_and_skills,
+            stage_errors,
+            mcpso_max_urls=cfg.mcpso_max_urls,
+            ttl_hours=cfg.registry_ttl_hours,
+            force_refetch=cfg.force_refetch,
+        )
+        run_registered_sources(
+            group="custom",
+            stage_errors=stage_errors,
+            ttl_hours=cfg.registry_ttl_hours,
+            force_refetch=cfg.force_refetch,
+        )
+
+    run_stage(
+        "backfill_and_readmes",
+        run_backfill_and_readmes,
+        stage_errors,
+        backfill_top_n=cfg.backfill_top_n,
+        readme_top_n=cfg.readme_top_n,
+        cache_ttl_hours=cfg.backfill_ttl_hours,
+    )
+
+    gold_df = build_gold_marts(run_started_at=started, stage_errors=stage_errors)
+    if stage_errors:
+        logger.warning(f"Pipeline completed with partial stage errors: {stage_errors}")
+    return gold_df, stage_errors
