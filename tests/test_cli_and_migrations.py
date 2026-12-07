@@ -110,4 +110,49 @@ def test_finalize_sqlite_succeeds_from_wal_with_pooled_engine(tmp_path: Path, mo
     models_mod.finalize_sqlite_for_export()
     with sqlite3.connect(db_path) as conn:
         assert conn.execute("PRAGMA journal_mode;").fetchone()[0].lower() == "delete"
+        assert conn.execute("SELECT COUNT(*) FROM v_pipeline_health;").fetchone()[0] == 0
+
+
+def test_per_source_fault_isolation_in_mcp_group(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify a failing Glama auth call never prevents sibling PulseMCP from running."""
+    from agent_resources.plugins import run_registered_sources
+
+    db_path = tmp_path / "iso.db"
+    alembic_dir = tmp_path / "alembic"
+    monkeypatch.setattr(clients_mod, "WORK_DIR", tmp_path)
+    monkeypatch.setattr(clients_mod, "ALEMBIC_DIR", alembic_dir)
+    monkeypatch.setattr(clients_mod, "DB_PATH", db_path)
+    monkeypatch.setattr(models_mod, "ALEMBIC_DIR", alembic_dir)
+    monkeypatch.setattr(models_mod, "DB_PATH", db_path)
+    eng = models_mod.create_engine(f"sqlite:///{db_path}", connect_args={"check_same_thread": False})
+    monkeypatch.setattr(models_mod, "engine", eng)
+    monkeypatch.setattr(reg_mod, "engine", eng)
+    models_mod.init_and_upgrade_alembic()
+
+    pulsemcp_called = {"ok": False}
+
+    def _fail_glama(*_a: object, **_kw: object) -> dict:
+        raise RuntimeError("HTTP 401 Unauthorized")
+
+    def _ok_pulse(*_a: object, **_kw: object) -> dict:
+        pulsemcp_called["ok"] = True
+        return {"servers": [], "next": None}
+
+    monkeypatch.setattr(clients_mod, "GLAMA_API_KEY", "expired-key")
+    monkeypatch.setattr(reg_mod, "glama_get", _fail_glama)
+    monkeypatch.setattr(reg_mod, "pulsemcp_get", _ok_pulse)
+
+    errs: dict[str, str] = {}
+    run_registered_sources(
+        group="mcp_registry",
+        enabled_names={"glama", "pulsemcp"},
+        stage_errors=errs,
+        glama_max_pages=1,
+        pulsemcp_max_pages=1,
+        reset_cursors=True,
+    )
+    assert "source:glama" in errs
+    assert "source:pulsemcp" not in errs
+    assert pulsemcp_called["ok"] is True
+
 

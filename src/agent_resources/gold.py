@@ -188,7 +188,7 @@ def _metric_official_boost(df: pl.DataFrame, ctx: dict[str, np.ndarray]) -> np.n
     MetricSpec(
         name="freshness",
         weight=0.10,
-        description="Exponential push recency decay exp(-days_since_push / 120).",
+        description="Exponential push recency decay with 90-day half-life exp(-days_since_push * ln(2) / 90).",
     )
 )
 def _metric_freshness(df: pl.DataFrame, ctx: dict[str, np.ndarray]) -> np.ndarray:
@@ -224,11 +224,13 @@ def run_data_quality_gates(gold_df: pl.DataFrame) -> dict:
         fk_violations = len(conn.execute(text("PRAGMA foreign_key_check;")).fetchall())
 
     pandera_ok = True
+    pandera_err = ""
     if gold_df.height > 0:
         try:
             validate_gold_mart(gold_df)
         except Exception as exc:
             pandera_ok = False
+            pandera_err = str(exc)[:500]
             logger.error(f"Pandera GoldAgentRepoMartSchema validation failed: {exc}")
 
     source_coverage = {
@@ -245,6 +247,7 @@ def run_data_quality_gates(gold_df: pl.DataFrame) -> dict:
         glama_missing_attribution_url=glama_missing_url,
         sqlite_fk_violations=fk_violations,
         pandera_gold_valid=pandera_ok,
+        pandera_error=pandera_err,
         source_coverage=source_coverage,
     )
     report = report_obj.model_dump()

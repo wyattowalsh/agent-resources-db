@@ -15,6 +15,7 @@ from .clients import (
     GH_HEADERS,
     AdaptiveRateController,
     async_http2_map,
+    ensure_utc,
     gh_get,
     logger,
     payload_sha256,
@@ -411,6 +412,8 @@ def run_backfill_and_readmes(
     backfill_top_n: int = 250,
     readme_top_n: int = 150,
     cache_ttl_hours: float = 720.0,
+    refresh_stale_top_n: int = 100,
+    stale_ttl_hours: float = 168.0,
 ) -> None:
     _, core_delay = get_github_delays()
     with Session(engine) as session:
@@ -438,6 +441,21 @@ def run_backfill_and_readmes(
             f for f in gap_list
             if not is_cache_fresh(session, f"gh:backfill:{f}", ttl_hours=cache_ttl_hours)
         ][:backfill_top_n]
+
+        if refresh_stale_top_n > 0:
+            stale_cutoff = utcnow() - timedelta(hours=stale_ttl_hours)
+            existing_sorted = sorted(
+                session.exec(select(SilverRepo).where((SilverRepo.is_archived == False) & (SilverRepo.is_fork == False))).all(),  # noqa: E712
+                key=lambda r: r.stars,
+                reverse=True,
+            )
+            stale_targets = [
+                r.full_name_lower
+                for r in existing_sorted
+                if (upd := ensure_utc(r.updated_at)) is None or upd < stale_cutoff
+            ][:refresh_stale_top_n]
+            seen_bf = set(to_backfill)
+            to_backfill.extend(f for f in stale_targets if f not in seen_bf)
 
         known_topics = set(session.exec(select(SilverTopic.name)).all())
         ok_n, skip_n = 0, 0

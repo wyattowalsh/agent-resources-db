@@ -71,6 +71,8 @@ class PipelineConfig(BaseModel):
     pulsemcp_max_pages: int | None = PydanticField(default=50, description="Max offset pages (100/page) for PulseMCP v0beta; None=all")
     mcpso_max_urls: int = PydanticField(default=2000, ge=0, description="Maximum mcp.so sitemap server URLs to ingest")
     backfill_top_n: int = PydanticField(default=250, ge=0, description="Max registry-only GitHub gap repos to backfill via Core API")
+    refresh_stale_top_n: int = PydanticField(default=100, ge=0, description="Max existing top-starred repos older than stale_repo_ttl_hours to refresh via Core API")
+    stale_repo_ttl_hours: float = PydanticField(default=168.0, ge=0.0, description="Age threshold in hours before refreshing existing top-starred repository metadata")
     readme_top_n: int = PydanticField(default=150, ge=0, description="Max top Gold repositories to fetch and cache README markdown")
 
 
@@ -85,6 +87,7 @@ class DataQualityReport(BaseModel):
     glama_missing_attribution_url: int = PydanticField(ge=0, description="Glama-matched rows missing glama_url attribution (must be 0)")
     sqlite_fk_violations: int = PydanticField(ge=0, description="SQLite PRAGMA foreign_key_check violation count (must be 0)")
     pandera_gold_valid: bool = PydanticField(description="True if GoldAgentRepoMartSchema Pandera Polars validation passed")
+    pandera_error: str = PydanticField(default="", description="Detailed Pandera schema error message when pandera_gold_valid is False")
     source_coverage: dict[str, int] = PydanticField(description="Count of Gold repositories matched per external directory source")
 
 
@@ -398,6 +401,12 @@ def create_analytical_views() -> None:
             FROM gold_agent_repo_mart g
             INNER JOIN silver_repo_readme r ON g.repo_id = r.repo_id
             ORDER BY g.ecosystem_score DESC""",
+        "v_pipeline_health": """
+            SELECT run_id, runtime, status, duration_s, repos_total, listings_total,
+                   topics_approved, readmes_cached, dq_passed, finished_at
+            FROM bronze_pipeline_run
+            ORDER BY started_at DESC
+            LIMIT 30""",
     }
     with engine.begin() as conn:
         for name, query in views.items():

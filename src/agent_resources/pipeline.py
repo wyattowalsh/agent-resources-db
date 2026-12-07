@@ -1,21 +1,22 @@
-"""High-level Medallion pipeline orchestrator used by both Kaggle notebooks and the CLI."""
+"""High-level Medallion pipeline orchestrator with per-source fault isolation."""
 from __future__ import annotations
 
 import polars as pl
 
+from . import registry_ingest as _registry_ingest  # noqa: F401 — registers all 8 built-in external sources
 from .clients import configure_runtime_logging, logger, resolve_runtime_secrets, utcnow
 from .github_ingest import run_backfill_and_readmes, run_github_discovery_and_pruning
 from .gold import build_gold_marts, run_stage
 from .models import PipelineConfig, init_and_upgrade_alembic
 from .plugins import load_external_plugins, run_registered_sources
-from .registry_ingest import run_directories_and_skills, run_mcp_registries
 
 
 def run_pipeline(config: PipelineConfig | None = None) -> tuple[pl.DataFrame, dict[str, str]]:
-    """Execute the full fault-isolated Bronze -> Silver -> Gold Medallion pipeline.
+    """Execute the full per-source fault-isolated Bronze -> Silver -> Gold Medallion pipeline.
 
-    Discovers any third-party plugins exposed via the ``agent_resources.plugins``
-    entry-point group and executes custom-group source plugins alongside built-in stages.
+    Discovers third-party plugins exposed via the ``agent_resources.plugins`` entry-point
+    group and executes every built-in and custom source independently so one upstream outage
+    never aborts sibling sources or Gold export.
     """
     cfg = config or PipelineConfig()
     started = utcnow()
@@ -40,20 +41,18 @@ def run_pipeline(config: PipelineConfig | None = None) -> tuple[pl.DataFrame, di
         )
 
     if not cfg.skip_registries:
-        run_stage(
-            "mcp_registries",
-            run_mcp_registries,
-            stage_errors,
+        run_registered_sources(
+            group="mcp_registry",
+            stage_errors=stage_errors,
             official_max_pages=cfg.official_mcp_max_pages,
             glama_max_pages=cfg.glama_max_pages,
             pulsemcp_max_pages=cfg.pulsemcp_max_pages,
             ttl_hours=cfg.registry_ttl_hours,
             reset_cursors=cfg.force_refetch,
         )
-        run_stage(
-            "directories_and_skills",
-            run_directories_and_skills,
-            stage_errors,
+        run_registered_sources(
+            group="directory_catalog",
+            stage_errors=stage_errors,
             mcpso_max_urls=cfg.mcpso_max_urls,
             ttl_hours=cfg.registry_ttl_hours,
             force_refetch=cfg.force_refetch,
@@ -70,6 +69,8 @@ def run_pipeline(config: PipelineConfig | None = None) -> tuple[pl.DataFrame, di
         run_backfill_and_readmes,
         stage_errors,
         backfill_top_n=cfg.backfill_top_n,
+        refresh_stale_top_n=cfg.refresh_stale_top_n,
+        stale_ttl_hours=cfg.stale_repo_ttl_hours,
         readme_top_n=cfg.readme_top_n,
         cache_ttl_hours=cfg.backfill_ttl_hours,
     )

@@ -97,6 +97,12 @@ with sqlite3.connect(DB_PATH) as conn:
     print("\\n=== TOP CATEGORIES (SQL VIEW: v_category_summary) ===")
     for row in conn.execute("SELECT primary_category, repo_count, official_repos, active_90d_repos, avg_stars FROM v_category_summary").fetchall():
         print(row)
+    print("\\n=== SOURCE COVERAGE (SQL VIEW: v_source_coverage) ===")
+    for row in conn.execute("SELECT source, listing_type, listings, unique_github_repos, official_listings FROM v_source_coverage").fetchall():
+        print(row)
+    print("\\n=== PIPELINE HEALTH (SQL VIEW: v_pipeline_health) ===")
+    for row in conn.execute("SELECT run_id, runtime, status, duration_s, repos_total, listings_total, dq_passed FROM v_pipeline_health LIMIT 5").fetchall():
+        print(row)
 
 if gold_df.height > 0:
     gold_df.select(

@@ -244,10 +244,13 @@ def _ingest_github_catalog(
 def sync_official_mcp(
     *,
     max_pages: int | None = 50,
+    official_max_pages: int | None = None,
     ttl_hours: float = 24.0,
     reset_cursors: bool = False,
     **_kw: object,
 ) -> int:
+    if official_max_pages is not None:
+        max_pages = official_max_pages
     total = 0
     with Session(engine) as session:
         ckey = "official_mcp:v0.1/servers:cursor"
@@ -297,10 +300,13 @@ def sync_official_mcp(
 def sync_glama(
     *,
     max_pages: int | None = 50,
+    glama_max_pages: int | None = None,
     ttl_hours: float = 24.0,
     reset_cursors: bool = False,
     **_kw: object,
 ) -> int:
+    if glama_max_pages is not None:
+        max_pages = glama_max_pages
     if not _clients.GLAMA_API_KEY:
         logger.warning("Skipping Glama.ai (GLAMA_API_KEY not set).")
         return 0
@@ -370,10 +376,13 @@ def sync_glama(
 def sync_pulsemcp(
     *,
     max_pages: int | None = 50,
+    pulsemcp_max_pages: int | None = None,
     ttl_hours: float = 24.0,
     reset_cursors: bool = False,
     **_kw: object,
 ) -> int:
+    if pulsemcp_max_pages is not None:
+        max_pages = pulsemcp_max_pages
     total = 0
     with Session(engine) as session:
         ckey = "pulsemcp:v0beta/servers:cursor"
