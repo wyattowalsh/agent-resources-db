@@ -86,3 +86,28 @@ def test_lazy_glama_secret_resolution_propagates_to_sync_glama(tmp_path: Path, m
     monkeypatch.setattr(reg_mod, "glama_get", fake_glama)
     reg_mod.sync_glama(max_pages=1, reset_cursors=True)
     assert called["hit"] is True
+
+
+def test_finalize_sqlite_succeeds_from_wal_with_pooled_engine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Regression test: finalize_sqlite_for_export must never raise 'database is locked' from WAL mode."""
+    db_path = tmp_path / "wal_export.db"
+    alembic_dir = tmp_path / "alembic"
+    monkeypatch.setattr(clients_mod, "WORK_DIR", tmp_path)
+    monkeypatch.setattr(clients_mod, "ALEMBIC_DIR", alembic_dir)
+    monkeypatch.setattr(clients_mod, "DB_PATH", db_path)
+    monkeypatch.setattr(models_mod, "ALEMBIC_DIR", alembic_dir)
+    monkeypatch.setattr(models_mod, "DB_PATH", db_path)
+
+    eng = models_mod.create_engine(f"sqlite:///{db_path}")
+    monkeypatch.setattr(models_mod, "engine", eng)
+    models_mod.init_and_upgrade_alembic()
+
+    # Force WAL mode on a pooled connection (matching Kaggle runtime)
+    with eng.begin() as conn:
+        conn.exec_driver_sql("PRAGMA journal_mode=WAL;")
+        conn.exec_driver_sql("SELECT 1;")
+
+    models_mod.finalize_sqlite_for_export()
+    with sqlite3.connect(db_path) as conn:
+        assert conn.execute("PRAGMA journal_mode;").fetchone()[0].lower() == "delete"
+

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 from datetime import datetime, timedelta
 from urllib.parse import urlparse
 
@@ -40,6 +41,7 @@ engine = create_engine(DB_URL, echo=False)
 @event.listens_for(engine, "connect")
 def _set_sqlite_pragmas(dbapi_conn, _conn_record):
     cur = dbapi_conn.cursor()
+    cur.execute("PRAGMA busy_timeout=30000;")
     cur.execute("PRAGMA journal_mode=WAL;")
     cur.execute("PRAGMA synchronous=NORMAL;")
     cur.execute("PRAGMA foreign_keys=ON;")
@@ -404,12 +406,16 @@ def create_analytical_views() -> None:
 
 
 def finalize_sqlite_for_export() -> None:
-    """Checkpoint WAL, switch to DELETE journal mode, VACUUM, and dispose pool so .db is 100% self-contained."""
-    with engine.connect() as conn:
-        conn.execute(text("PRAGMA wal_checkpoint(TRUNCATE);"))
-        conn.execute(text("PRAGMA journal_mode=DELETE;"))
-        conn.execute(text("VACUUM;"))
+    """Dispose SQLAlchemy pool first, then checkpoint WAL, switch to DELETE journal mode, and VACUUM in autocommit."""
     engine.dispose()
+    conn = sqlite3.connect(DB_PATH, timeout=60.0, isolation_level=None)
+    try:
+        conn.execute("PRAGMA busy_timeout=60000;")
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+        conn.execute("PRAGMA journal_mode=DELETE;")
+        conn.execute("VACUUM;")
+    finally:
+        conn.close()
     logger.success(f"SQLite checkpointed & vacuumed for safe artifact export ({DB_PATH.name})")
 
 
