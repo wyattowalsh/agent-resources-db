@@ -28,7 +28,33 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--kaggle-slug", type=str, default=KAGGLE_DATASET_SLUG, help="Target Kaggle Dataset slug (<owner>/<dataset>)")
     parser.add_argument("--dry-run", action="store_true", help="Run pipeline without publishing to Kaggle and print DQ summary")
     parser.add_argument("--export-schema", "--export-chartdb", dest="export_schema", action="store_true", help="Export ChartDB JSON, tbls/Liam ERD JSON, and DBML 2.0 schema artifacts from DB_PATH and exit")
+    parser.add_argument(
+        "--discover",
+        choices=("all", "gems", "rising", "champions", "mcp"),
+        default=None,
+        help="Query advanced discovery SQL views (v_hidden_gems, v_rising_stars, v_category_champions, v_mcp_powerhouses) from DB_PATH as JSON and exit",
+    )
+    parser.add_argument("--limit", type=int, default=15, help="Max rows per view when using --discover (default: 15)")
     args = parser.parse_args(argv)
+
+    if args.discover:
+        import sqlite3
+
+        view_map = {
+            "gems": "v_hidden_gems",
+            "rising": "v_rising_stars",
+            "champions": "v_category_champions",
+            "mcp": "v_mcp_powerhouses",
+        }
+        selected = list(view_map.items()) if args.discover == "all" else [(args.discover, view_map[args.discover])]
+        out_views: dict[str, list[dict[str, object]]] = {}
+        with sqlite3.connect(DB_PATH) as conn:
+            conn.row_factory = sqlite3.Row
+            for _key, vname in selected:
+                rows = conn.execute(f"SELECT * FROM {vname} LIMIT ?", (max(1, args.limit),)).fetchall()
+                out_views[vname] = [dict(r) for r in rows]
+        print(json.dumps(out_views, indent=2))
+        return 0
 
     if args.export_schema:
         out = export_schema_artifacts(db_path=DB_PATH, work_dir=WORK_DIR)

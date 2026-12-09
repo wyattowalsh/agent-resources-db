@@ -206,7 +206,8 @@ def test_advanced_discovery_views_and_dashboard_tabs(
     assert [r[0] for r in rising] == ["acme/fast-mcp-tools"]
     assert ("computer-browser-use", "acme/browser-use") in champs
     assert ("mcp-server", "acme/fast-mcp-tools") in champs
-    assert mcps == [("acme/fast-mcp-tools", 36, 2)]
+    # Cross-source max prevents double-counting 18 (official_mcp) + 18 (glama) -> 18, not 36
+    assert mcps == [("acme/fast-mcp-tools", 18, 2)]
 
     html_out = render_dashboard_html(gold_df, work_dir=tmp_path, db_path=db_path)
     assert "Discover Awesome Items" in html_out
@@ -217,3 +218,99 @@ def test_advanced_discovery_views_and_dashboard_tabs(
     assert "Top Languages" in html_out
     assert "Top Licenses" in html_out
     assert "Day 1 baseline captured" in html_out
+
+    # CLI --discover queries discovery SQL views cleanly as JSON
+    import json
+    from contextlib import redirect_stdout
+    from io import StringIO
+
+    import agent_resources.__main__ as cli_mod
+
+    monkeypatch.setattr(cli_mod, "DB_PATH", db_path)
+    buf = StringIO()
+    with redirect_stdout(buf):
+        rc = cli_mod.main(["--discover", "gems", "--limit", "5"])
+    assert rc == 0
+    cli_data = json.loads(buf.getvalue())
+    assert list(cli_data.keys()) == ["v_hidden_gems"]
+    assert cli_data["v_hidden_gems"][0]["full_name"] == "acme/fast-mcp-tools"
+
+    # Backward compatibility: render_dashboard_html degrades gracefully if a newer SQL view is absent
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("DROP VIEW v_hidden_gems;")
+        conn.commit()
+    html_fallback = render_dashboard_html(gold_df, work_dir=tmp_path, db_path=db_path)
+    assert "Hidden Gems (0)" in html_fallback
+
+
+def test_monorepo_sums_within_source_and_maxes_across_sources(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Monorepos sum tools/downloads within each directory source, then take max across sources."""
+    _bind_temp_medallion(tmp_path, monkeypatch)
+    init_and_upgrade_alembic()
+    with Session(models_mod.engine) as session:
+        session.add(
+            SilverRepo(
+                id=201,
+                full_name="acme/mcp-monorepo",
+                full_name_lower="acme/mcp-monorepo",
+                description="Official MCP monorepo",
+                stars=5000,
+                forks=500,
+                language="TypeScript",
+                license_spdx="MIT",
+                created_at="2025-01-01T00:00:00Z",
+                pushed_at="2026-12-08T00:00:00Z",
+                topics_json='["mcp-server"]',
+            )
+        )
+        # Two sub-servers in Glama (10 + 15 = 25 tools) + one overlapping listing in official_mcp (10 tools)
+        session.add(
+            SilverRegistryListing(
+                source="glama",
+                external_id="g1",
+                listing_type="mcp_server",
+                name="fs",
+                canonical_url="https://glama.ai/mcp/reference",
+                github_full_name_lower="acme/mcp-monorepo",
+                repo_subpath="src/fs",
+                tools_count=10,
+                downloads=1000,
+            )
+        )
+        session.add(
+            SilverRegistryListing(
+                source="glama",
+                external_id="g2",
+                listing_type="mcp_server",
+                name="git",
+                canonical_url="https://glama.ai/mcp/reference",
+                github_full_name_lower="acme/mcp-monorepo",
+                repo_subpath="src/git",
+                tools_count=15,
+                downloads=2000,
+            )
+        )
+        session.add(
+            SilverRegistryListing(
+                source="official_mcp",
+                external_id="o1",
+                listing_type="mcp_server",
+                name="fs",
+                github_full_name_lower="acme/mcp-monorepo",
+                repo_subpath="src/fs",
+                tools_count=10,
+                downloads=1000,
+                is_official=True,
+            )
+        )
+        session.commit()
+
+    gold_df = build_gold_marts()
+    row = gold_df.row(0, named=True)
+    assert row["total_listings"] == 3
+    assert row["registry_source_count"] == 2
+    assert row["total_tools"] == 25
+    assert row["total_downloads"] == 3000
+

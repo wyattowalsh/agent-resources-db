@@ -75,7 +75,12 @@ def seed_kaggle_input_db(dataset_slug: str = KAGGLE_DATASET_SLUG) -> Path | None
         logger.warning(f"Existing DB {DB_PATH} failed PRAGMA quick_check; removing and starting clean.")
         DB_PATH.unlink(missing_ok=True)
     if IS_KAGGLE:
-        for prev_db in KAGGLE_INPUT_ROOT.glob("*/agent_resources_medallion.db"):
+        slug_tail = dataset_slug.split("/")[-1].lower()
+        candidates = sorted(
+            KAGGLE_INPUT_ROOT.glob("*/agent_resources_medallion.db"),
+            key=lambda p: (slug_tail not in p.parent.name.lower(), str(p)),
+        )
+        for prev_db in candidates:
             if not _sqlite_quick_check(prev_db):
                 logger.warning(f"Skipping corrupted Kaggle input DB: {prev_db}")
                 continue

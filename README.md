@@ -31,12 +31,12 @@ print(
 )
 ```
 
-Or query the sealed SQLite database directly with 9 built-in analytical views:
+Or query the sealed SQLite database directly with **13 built-in analytical views** (including `v_hidden_gems`, `v_rising_stars`, `v_category_champions`, `v_mcp_powerhouses`, and `v_repo_momentum`):
 
 ```sql
--- Fastest-growing repositories over the trailing 7-day snapshot window
-SELECT full_name, primary_category, stars, stars_delta, rank_delta
-FROM v_repo_momentum
+-- High-velocity, licensed, registry-validated hidden gems (50–5,000 stars)
+SELECT full_name, primary_category, stars, stars_per_day, gem_score
+FROM v_hidden_gems
 LIMIT 20;
 ```
 
@@ -51,7 +51,7 @@ Every daily run passes Pandera schema validation, zero-duplicate/zero-FK-violati
 | `gold_daily_repo_snapshots.parquet` | Parquet | Idempotent UTC daily per-repo time-series snapshots for longitudinal star, download, and rank tracking |
 | `gold_daily_ecosystem_snapshots.parquet` | Parquet | Daily macro ecosystem rollups (total repos, active 90d share, total stars, listings, backfill gap) |
 | `silver_repo_readmes.parquet` | Parquet | Cached repository `README.md` text (capped at 150 KB/repo) for RAG, search, and LLM classification |
-| `agent_resources_medallion.db` | SQLite | Sealed (`DELETE` journal, `VACUUM`ed) database with 11 Medallion tables and 9 analytical SQL views |
+| `agent_resources_medallion.db` | SQLite | Sealed (`DELETE` journal, `VACUUM`ed) database with 11 Medallion tables and 13 analytical SQL views |
 | `schema.dbml` · `chartdb_schema.json` · `tbls_schema.json` | DBML / JSON | Zero-drift schema definitions for dbdiagram.io, ChartDB, `tbls`, and Liam ERD |
 
 **9 Indexed Sources:** GitHub (4-stage pruned topics + Core API backfill), Official MCP Registry, [Glama](https://glama.ai), PulseMCP (credential-free via daily CC BY 4.0 [mcptoplist.com](https://mcptoplist.com) Parquet), `skills.sh`, `mcp.so`, Anthropic Official (`claude-plugins-official` & `skills`), OpenAI Official (`plugins` & legacy `skills`), and `sickn33/agentic-awesome-skills`.
@@ -79,6 +79,7 @@ Requires Python 3.11+ and [`uv`](https://docs.astral.sh/uv/):
 uv sync --python 3.12 --group dev
 uv run agent-resources --list-plugins
 uv run agent-resources --dry-run --only-sources official_mcp,pulsemcp,skills_sh
+uv run agent-resources --discover all --limit 10
 uv run agent-resources --export-schema
 ```
 

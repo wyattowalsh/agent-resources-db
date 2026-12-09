@@ -37,6 +37,14 @@ def _repo_link(full_name: str, official: bool = False) -> str:
     )
 
 
+def _safe_query(conn: sqlite3.Connection, sql: str) -> list[tuple[Any, ...]]:
+    """Execute a read-only SQLite view query, returning [] if an older DB lacks the view."""
+    try:
+        return conn.execute(sql).fetchall()
+    except sqlite3.OperationalError:
+        return []
+
+
 def _bar_list_table(counts: dict[str, Any], label_header: str, accent: str) -> str:
     items = [(str(k), int(v)) for k, v in list(counts.items())[:8] if int(v) > 0]
     if not items:
@@ -415,26 +423,30 @@ def render_dashboard_html(
             "SELECT run_id, runtime, status, duration_s, repos_total, listings_total, dq_passed "
             "FROM v_pipeline_health LIMIT 5"
         ).fetchall()
-        gem_rows = conn.execute(
+        gem_rows = _safe_query(
+            conn,
             "SELECT full_name, primary_category, stars, stars_per_day, fork_ratio, "
             "registry_source_count, has_official_listing, language, gem_score "
-            "FROM v_hidden_gems LIMIT 15"
-        ).fetchall()
-        rising_rows = conn.execute(
+            "FROM v_hidden_gems LIMIT 15",
+        )
+        rising_rows = _safe_query(
+            conn,
             "SELECT full_name, primary_category, stars, stars_per_day, age_days, "
             "registry_source_count, has_official_listing, language "
-            "FROM v_rising_stars LIMIT 15"
-        ).fetchall()
-        champ_rows = conn.execute(
+            "FROM v_rising_stars LIMIT 15",
+        )
+        champ_rows = _safe_query(
+            conn,
             "SELECT primary_category, category_rank, full_name, stars, stars_per_day, "
             "registry_source_count, has_official_listing, ecosystem_score "
-            "FROM v_category_champions LIMIT 30"
-        ).fetchall()
-        mcp_rows = conn.execute(
+            "FROM v_category_champions LIMIT 30",
+        )
+        mcp_rows = _safe_query(
+            conn,
             "SELECT full_name, stars, total_tools, total_remotes, registry_source_count, "
             "has_official_listing, total_downloads, language "
-            "FROM v_mcp_powerhouses LIMIT 15"
-        ).fetchall()
+            "FROM v_mcp_powerhouses LIMIT 15",
+        )
 
     active_90d = int(gold_df.filter(pl.col("is_active_90d")).height) if gold_df.height else 0
     official_n = int(gold_df.filter(pl.col("has_official_listing")).height) if gold_df.height else 0

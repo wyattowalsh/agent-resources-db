@@ -317,26 +317,40 @@ def build_gold_marts(
         else pl.DataFrame(schema={"repo_id": pl.Int64, "readme_chars": pl.Int64})
     )
 
-    reg_agg = (
-        pl.DataFrame(reg_rows)
-        .filter(pl.col("github_full_name_lower") != "")
-        .group_by("github_full_name_lower")
-        .agg(
-            pl.col("source").unique().alias("sources"),
-            pl.col("source").n_unique().alias("registry_source_count"),
-            pl.len().alias("total_listings"),
-            pl.col("listing_type").unique().alias("listing_types"),
-            pl.col("is_official").any().alias("has_official_listing"),
-            pl.col("downloads").sum().alias("total_downloads"),
-            pl.col("registry_stars").max().alias("max_registry_stars"),
-            pl.col("tools_count").sum().alias("total_tools"),
-            pl.col("remotes_count").sum().alias("total_remotes"),
-            pl.col("canonical_url").filter(pl.col("source") == "glama").unique().alias("glama_urls"),
-            pl.col("canonical_url").filter(pl.col("canonical_url") != "").unique().alias("all_listing_urls"),
-            pl.col("repo_subpath").filter(pl.col("repo_subpath") != "").unique().alias("monorepo_subpaths"),
+    if reg_rows:
+        reg_gh_df = pl.DataFrame(reg_rows).filter(pl.col("github_full_name_lower") != "")
+        # Sum within each (repo, source) for monorepos, then take max across sources to prevent cross-directory double-counting
+        per_src_metrics = (
+            reg_gh_df.group_by(["github_full_name_lower", "source"])
+            .agg(
+                pl.col("downloads").sum().alias("_src_downloads"),
+                pl.col("tools_count").sum().alias("_src_tools"),
+                pl.col("remotes_count").sum().alias("_src_remotes"),
+            )
+            .group_by("github_full_name_lower")
+            .agg(
+                pl.col("_src_downloads").max().alias("total_downloads"),
+                pl.col("_src_tools").max().alias("total_tools"),
+                pl.col("_src_remotes").max().alias("total_remotes"),
+            )
         )
-        if reg_rows
-        else pl.DataFrame(
+        reg_agg = (
+            reg_gh_df.group_by("github_full_name_lower")
+            .agg(
+                pl.col("source").unique().alias("sources"),
+                pl.col("source").n_unique().alias("registry_source_count"),
+                pl.len().alias("total_listings"),
+                pl.col("listing_type").unique().alias("listing_types"),
+                pl.col("is_official").any().alias("has_official_listing"),
+                pl.col("registry_stars").max().alias("max_registry_stars"),
+                pl.col("canonical_url").filter(pl.col("source") == "glama").unique().alias("glama_urls"),
+                pl.col("canonical_url").filter(pl.col("canonical_url") != "").unique().alias("all_listing_urls"),
+                pl.col("repo_subpath").filter(pl.col("repo_subpath") != "").unique().alias("monorepo_subpaths"),
+            )
+            .join(per_src_metrics, on="github_full_name_lower", how="left")
+        )
+    else:
+        reg_agg = pl.DataFrame(
             schema={
                 "github_full_name_lower": pl.String, "sources": pl.List(pl.String),
                 "registry_source_count": pl.UInt32, "total_listings": pl.UInt32,
@@ -347,7 +361,6 @@ def build_gold_marts(
                 "monorepo_subpaths": pl.List(pl.String),
             }
         )
-    )
 
     gold_df = (
         gh_clean.join(reg_agg, left_on="full_name_lower", right_on="github_full_name_lower", how="left")
@@ -677,7 +690,7 @@ def build_gold_marts(
                 f"PulseMCP (via mcptoplist.com CC BY 4.0), Anthropic Official, OpenAI Official, skills.sh, mcp.so, and sickn33/agentic-awesome-skills.\n\n"
                 f"Quickstart (Polars): `pl.read_parquet('gold_agent_repo_mart.parquet')` or "
                 f"`pl.read_parquet('gold_registry_listings_mart.parquet')`.\n"
-                f"Quickstart (SQLite): `SELECT * FROM v_repo_momentum LIMIT 20;` on `agent_resources_medallion.db`.\n"
+                f"Quickstart (SQLite — 13 analytical views): `SELECT * FROM v_hidden_gems LIMIT 20;` or `SELECT * FROM v_mcp_powerhouses LIMIT 20;` on `agent_resources_medallion.db`.\n"
                 f"Schema Diagrams (DBML / ChartDB / tbls / Liam ERD): import `chartdb_schema.json` into https://github.com/chartdb/chartdb, "
                 f"`schema.dbml` into https://dbdiagram.io, or `tbls_schema.json` into https://github.com/k1LoW/tbls & https://github.com/liam-hq/liam.\n\n"
                 f"Attribution: MCP directory data includes records from Glama (https://glama.ai, canonical glama_url preserved) "
