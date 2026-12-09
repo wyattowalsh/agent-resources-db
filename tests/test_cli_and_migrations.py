@@ -151,14 +151,29 @@ def test_per_source_fault_isolation_in_mcp_group(tmp_path: Path, monkeypatch: py
     def _fail_glama(*_a: object, **_kw: object) -> dict:
         raise RuntimeError("HTTP 401 Unauthorized")
 
-    def _ok_pulse(*_a: object, **_kw: object) -> dict:
+    def _ok_pulse_bytes(_url: str) -> bytes:
+        import io
+
         pulsemcp_called["ok"] = True
-        return {"servers": [], "metadata": {"nextCursor": ""}}
+        buf = io.BytesIO()
+        pl.DataFrame(
+            {
+                "canonical_server_key": ["demo/pulse-server", "demo/inactive"],
+                "name": ["pulse-server", "inactive-server"],
+                "repo_url": ["demo/pulse-server", "demo/inactive"],
+                "on_pulsemcp": [True, True],
+                "is_active": [True, False],
+                "on_official_mcp_registry": [False, False],
+                "repo_stars_current": [120, 5],
+                "mcptoplist_rank": [42, 999],
+                "first_seen": ["2026-01-01", "2025-01-01"],
+            }
+        ).write_parquet(buf)
+        return buf.getvalue()
 
     monkeypatch.setattr(clients_mod, "GLAMA_API_KEY", "expired-key")
-    monkeypatch.setattr(clients_mod, "PULSEMCP_API_KEY", "pulse-key")
     monkeypatch.setattr(reg_mod, "glama_get", _fail_glama)
-    monkeypatch.setattr(reg_mod, "pulsemcp_get", _ok_pulse)
+    monkeypatch.setattr(reg_mod, "fetch_bytes", _ok_pulse_bytes)
 
     errs: dict[str, str] = {}
     run_registered_sources(
@@ -173,8 +188,57 @@ def test_per_source_fault_isolation_in_mcp_group(tmp_path: Path, monkeypatch: py
     assert "source:pulsemcp" not in errs
     assert pulsemcp_called["ok"] is True
 
-    # Verify PulseMCP skips cleanly with 0 items and no error when PULSEMCP_API_KEY is unset
-    monkeypatch.setattr(clients_mod, "PULSEMCP_API_KEY", None)
+    # Fresh TTL cache hit short-circuits with 0 rows
+    assert reg_mod.sync_pulsemcp(max_pages=1, reset_cursors=False) == 0
+
+    # Missing on_pulsemcp column degrades gracefully to 0
+    def _missing_col_bytes(_url: str) -> bytes:
+        import io
+
+        buf = io.BytesIO()
+        pl.DataFrame({"name": ["x"]}).write_parquet(buf)
+        return buf.getvalue()
+
+    monkeypatch.setattr(reg_mod, "fetch_bytes", _missing_col_bytes)
     assert reg_mod.sync_pulsemcp(max_pages=1, reset_cursors=True) == 0
+
+
+def test_chartdb_export_cli_and_erd_renderer(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify ChartDB SQLite JSON introspection, DBML export, ERD HTML, and --export-chartdb CLI."""
+    import agent_resources.chartdb as chartdb_mod
+
+    db_path = tmp_path / "chartdb_test.db"
+    alembic_dir = tmp_path / "alembic"
+    for mod in (clients_mod, models_mod, chartdb_mod, cli_mod):
+        monkeypatch.setattr(mod, "DB_PATH", db_path, raising=False)
+        monkeypatch.setattr(mod, "WORK_DIR", tmp_path, raising=False)
+        monkeypatch.setattr(mod, "ALEMBIC_DIR", alembic_dir, raising=False)
+    eng = models_mod.create_engine(f"sqlite:///{db_path}", connect_args={"check_same_thread": False})
+    monkeypatch.setattr(models_mod, "engine", eng)
+    models_mod.init_and_upgrade_alembic()
+    capsys.readouterr()
+
+    rc = cli_mod.main(["--export-chartdb"])
+    assert rc == 0
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["tables"] >= 8
+    assert summary["views"] >= 5
+    assert Path(summary["chartdb_json"]).exists()
+    assert Path(summary["dbml"]).exists()
+
+    schema_with_internal = chartdb_mod.introspect_sqlite_for_chartdb(db_path=db_path, include_internal=True)
+    assert any(t["table"] == "alembic_version" for t in schema_with_internal["tables"])
+    assert chartdb_mod._medallion_layer("alembic_version") == "Meta"
+    assert chartdb_mod._base_type("VARCHAR(128)") == "varchar"
+
+    erd_html = chartdb_mod.render_chartdb_erd_html(db_path=db_path)
+    assert "Copy ChartDB SQLite JSON" in erd_html
+    assert "Open ChartDB Editor" in erd_html
+    assert "gold_agent_repo_mart" in erd_html
+    assert "Analytical SQL Views" in erd_html
 
 

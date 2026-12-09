@@ -10,10 +10,11 @@ Automated, extensible **Medallion Lakehouse** pipeline (Bronze → Silver → Go
   - `gold_agent_repo_mart.parquet` & `.csv` — 1 row per active non-fork AI-agent repo with Bayesian-damped star velocity, winsorized 7-factor `ecosystem_score`, and nullable trailing 7-day momentum (`momentum_window_days`, `stars_delta_7d`, `downloads_delta_7d`, `rank_delta_7d`, `is_new_7d`).
   - `gold_registry_listings_mart.parquet` — listing-level monorepo-aware mart across all external MCP/skill/plugin directories joined with parent repo metrics.
   - `gold_daily_repo_snapshots.parquet` & `gold_daily_ecosystem_snapshots.parquet` — idempotent UTC daily time-series snapshots for longitudinal growth and rank tracking.
+  - `chartdb_schema.json` & `schema.dbml` — auto-generated [ChartDB](https://github.com/chartdb/chartdb) SQLite introspection JSON and DBML schema diagrams (also rendered interactively inside the Kaggle notebook dashboard).
   - `gold_registry_gap_mart.parquet`, `gold_topic_governance_mart.parquet`, `silver_repo_readmes.parquet`, `gold_manifest.json`, and `dataset-metadata.json`.
 - **High-Performance HTTP/2 + `ETag`/`304` Caching + AIMD Backoffs:** `httpx[http2]` paired with a live `asyncio.Condition` **AIMD `AdaptiveRateController`** and conditional `If-None-Match` (`304 Not Modified`) caching on GitHub Core backfills and READMEs (0 Core quota burned on unchanged resources).
 - **Tiered Fetching (Fast → Stealth):**
-  1. **Tier 1 (`httpx[http2]`):** Official MCP Registry (`/v0.1/servers`), Glama.ai (`/v1/servers`), PulseMCP (`/v0.1/servers`, optional `PULSEMCP_API_KEY`), `skills.sh/api/search`, and GitHub REST/Raw APIs.
+  1. **Tier 1 (`httpx[http2]`):** Official MCP Registry (`/v0.1/servers`), Glama.ai (`/v1/servers`), PulseMCP (credential-free via daily CC BY 4.0 `BIFF-AI/mcptoplist` Parquet), `skills.sh/api/search`, and GitHub REST/Raw APIs.
   2. **Tier 2 (`curl_cffi`):** Browser TLS/HTTP2 impersonation (`impersonate="chrome"`) for `mcp.so` sitemap/HTML.
   3. **Tier 3 (Optional `crawlee[playwright]` + `camoufox`):** Anti-detect Firefox fallback (`ENABLE_CAMOUFOX_FALLBACK=1`).
 
@@ -53,7 +54,7 @@ def metric_issue_health(df: pl.DataFrame, ctx: dict[str, np.ndarray]) -> np.ndar
 
 - **Required:** `GITHUB_TOKEN` (public read-only PAT: 30 req/min Search, 5,000 req/hr Core) and `GLAMA_API_KEY` (from `glama.ai`).
 - **Auto-Publish Kaggle Dataset:** `KAGGLE_API_TOKEN` (or `KAGGLE_USERNAME` + `KAGGLE_KEY`).
-- **Optional:** `PULSEMCP_API_KEY` (and optional `PULSEMCP_TENANT_ID`) for PulseMCP v0.1 Sub-Registry API; cleanly skipped if unset.
+- **Zero-Secret Sources:** Official MCP Registry, PulseMCP (via [mcptoplist.com](https://mcptoplist.com) CC BY 4.0 Hugging Face Parquet), `skills.sh`, `mcp.so`, Anthropic, OpenAI, and `sickn33` catalogs.
 
 ## CLI & Local Development (`uv` + `ty` + `ruff` + `pytest` + CI)
 
@@ -63,10 +64,12 @@ uv run ruff check src/ tests/ scripts/
 uv run ty check src/
 uv run pytest -q                          # enforces >= 90% branch+line coverage
 uv run agent-resources --list-plugins
-uv run agent-resources --dry-run --only-sources official_mcp,skills_sh
+uv run agent-resources --dry-run --only-sources official_mcp,pulsemcp,skills_sh
+uv run agent-resources --export-chartdb   # writes chartdb_schema.json + schema.dbml
 ```
 
 ## Attribution & Licensing
 
 - Pipeline code is released under the **MIT License**.
 - MCP directory data includes records from [Glama](https://glama.ai). Any public view displaying Glama records must credit Glama and link each record to its `glama_url` (preserved in `silver_registry_listing.canonical_url` and `gold_agent_repo_mart.glama_urls`).
+- PulseMCP directory membership is sourced from the daily [MCP Ecosystem Dataset](https://huggingface.co/datasets/BIFF-AI/mcptoplist) by [mcptoplist.com](https://mcptoplist.com) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).

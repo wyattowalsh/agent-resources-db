@@ -180,13 +180,13 @@ def test_retry_predicates_wait_strategies_and_sync_clients(monkeypatch: pytest.M
         _is_gh_retryable,
         _is_registry_retryable,
         _log_retry,
+        fetch_bytes,
         get_http_client,
         get_secret,
         gh_get,
         gh_get_raw,
         glama_get,
         official_mcp_get,
-        pulsemcp_get,
         resolve_runtime_secrets,
     )
 
@@ -232,24 +232,22 @@ def test_retry_predicates_wait_strategies_and_sync_clients(monkeypatch: pytest.M
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/raw":
             return httpx.Response(200, text="raw-body")
+        if request.url.path == "/file.parquet":
+            return httpx.Response(200, content=b"parquet-bytes")
         return httpx.Response(200, json={"ok": True})
 
     mock_client = httpx.Client(base_url=f"{HTTPS}mock.test", transport=httpx.MockTransport(handler))
     monkeypatch.setattr(clients_mod, "get_http_client", lambda *a, **kw: mock_client)
     monkeypatch.setattr(clients_mod, "GLAMA_API_KEY", "k")
-    monkeypatch.setattr(clients_mod, "PULSEMCP_API_KEY", "pk")
     assert gh_get("/rate_limit")["ok"] is True
     assert gh_get_raw("/raw") == "raw-body"
     assert glama_get("/v1/servers")["ok"] is True
-    assert pulsemcp_get("/v0.1/servers")["ok"] is True
     assert official_mcp_get("/v0.1/servers")["ok"] is True
+    assert fetch_bytes(f"{HTTPS}mock.test/file.parquet") == b"parquet-bytes"
 
     monkeypatch.setattr(clients_mod, "GLAMA_API_KEY", None)
     with pytest.raises(RuntimeError, match="GLAMA_API_KEY"):
         glama_get("/v1/servers")
-    monkeypatch.setattr(clients_mod, "PULSEMCP_API_KEY", None)
-    with pytest.raises(RuntimeError, match="PULSEMCP_API_KEY"):
-        pulsemcp_get("/v0.1/servers")
 
     monkeypatch.undo()
     c1 = get_http_client("unit_test", f"{HTTPS}example.test", {"Accept": "application/json"})

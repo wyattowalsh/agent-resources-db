@@ -12,6 +12,7 @@ from sqlalchemy import text
 from sqlmodel import Session, col, select
 
 from ._version import __version__
+from .chartdb import export_chartdb_artifacts
 from .clients import (
     DB_PATH,
     IS_COLAB,
@@ -646,17 +647,22 @@ def build_gold_marts(
                 f"(schema v3.0.0, pkg v{__version__}, snapshot {snapshot_date}) indexing "
                 f"{gold_df.height:,} active GitHub repos, {len(reg_rows):,} external registry listings, "
                 f"and {len(all_eco_snaps)} daily snapshot(s) across Official MCP Registry, Glama.ai, "
-                f"PulseMCP v0.1, Anthropic Official, OpenAI Official, skills.sh, mcp.so, and sickn33/agentic-awesome-skills.\n\n"
+                f"PulseMCP (via mcptoplist.com CC BY 4.0), Anthropic Official, OpenAI Official, skills.sh, mcp.so, and sickn33/agentic-awesome-skills.\n\n"
                 f"Quickstart (Polars): `pl.read_parquet('gold_agent_repo_mart.parquet')` or "
                 f"`pl.read_parquet('gold_registry_listings_mart.parquet')`.\n"
-                f"Quickstart (SQLite): `SELECT * FROM v_repo_momentum LIMIT 20;` on `agent_resources_medallion.db`.\n\n"
-                f"Attribution: MCP directory data includes records from Glama (https://glama.ai) with canonical glama_url links preserved."
+                f"Quickstart (SQLite): `SELECT * FROM v_repo_momentum LIMIT 20;` on `agent_resources_medallion.db`.\n"
+                f"Schema Diagrams (ChartDB): import `chartdb_schema.json` or `schema.dbml` into https://github.com/chartdb/chartdb.\n\n"
+                f"Attribution: MCP directory data includes records from Glama (https://glama.ai, canonical glama_url preserved) "
+                f"and MCP Ecosystem Dataset, mcptoplist.com (CC BY 4.0, https://mcptoplist.com)."
             ),
         }
         (WORK_DIR / "dataset-metadata.json").write_text(json.dumps(dataset_meta, indent=2), encoding="utf-8")
     finally:
         finalize_sqlite_for_export()
         close_all_clients()
+
+    if DB_PATH.exists():
+        export_chartdb_artifacts(db_path=DB_PATH, work_dir=WORK_DIR)
 
     top_langs = dict(gold_df.filter(pl.col("language") != "").group_by("language").len().sort("len", descending=True).head(12).iter_rows())
     top_lics = dict(gold_df.filter(pl.col("license_spdx") != "").group_by("license_spdx").len().sort("len", descending=True).head(10).iter_rows())
@@ -689,7 +695,7 @@ def build_gold_marts(
         "registered_sources": [s.model_dump() for s in list_sources()],
         "registered_metrics": [m.model_dump() for m in list_metrics()],
         "artifacts": artifact_manifest,
-        "attribution": "MCP directory data includes records from Glama (https://glama.ai); canonical glama_url links are preserved per the Glama API Data License.",
+        "attribution": "MCP directory data includes records from Glama (https://glama.ai; canonical glama_url preserved) and MCP Ecosystem Dataset, mcptoplist.com (CC BY 4.0, https://mcptoplist.com).",
         "data_quality": dq_report,
     }
     (WORK_DIR / "gold_manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")

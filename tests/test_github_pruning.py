@@ -180,7 +180,6 @@ def test_registry_multipage_pagination_and_wrappers(tmp_path: Path, monkeypatch:
 
     monkeypatch.setattr(reg_mod.time, "sleep", lambda _s: None)
     monkeypatch.setattr(clients_mod, "GLAMA_API_KEY", "g-key")
-    monkeypatch.setattr(clients_mod, "PULSEMCP_API_KEY", "p-key")
 
     off_calls: list[dict | None] = []
 
@@ -195,14 +194,30 @@ def test_registry_multipage_pagination_and_wrappers(tmp_path: Path, monkeypatch:
             return {"servers": [{"id": "g1", "name": "G1", "namespace": "@a", "slug": "b"}], "pageInfo": {"hasNextPage": True, "endCursor": "gc2"}}
         return {"servers": [{"id": "g2", "name": "G2", "namespace": "@a", "slug": "c"}], "pageInfo": {"hasNextPage": False, "endCursor": ""}}
 
-    def _pulse_get(path: str, params: dict | None = None) -> dict:
-        if not params or not params.get("cursor"):
-            return {"servers": [{"name": "p1"}], "metadata": {"nextCursor": "pc2"}}
-        return {"servers": [{"name": "p2"}], "metadata": {"nextCursor": ""}}
+    def _pulse_parquet(_url: str) -> bytes:
+        import io
+
+        import polars as pl
+
+        buf = io.BytesIO()
+        pl.DataFrame(
+            {
+                "canonical_server_key": ["org/p1", "org/p2", ""],
+                "name": ["p1", "p2", ""],
+                "repo_url": ["org/p1", "org/p2", ""],
+                "on_pulsemcp": [True, True, True],
+                "is_active": [True, True, True],
+                "on_official_mcp_registry": [True, False, False],
+                "repo_stars_current": [300, 100, 0],
+                "mcptoplist_rank": [10, 50, 999],
+                "first_seen": ["2026-01-01", "2026-02-01", ""],
+            }
+        ).write_parquet(buf)
+        return buf.getvalue()
 
     monkeypatch.setattr(reg_mod, "official_mcp_get", _off_get)
     monkeypatch.setattr(reg_mod, "glama_get", _glama_get)
-    monkeypatch.setattr(reg_mod, "pulsemcp_get", _pulse_get)
+    monkeypatch.setattr(reg_mod, "fetch_bytes", _pulse_parquet)
     monkeypatch.setattr(reg_mod, "gh_get", lambda path, params=None: {"truncated": False, "tree": []})
     monkeypatch.setattr(reg_mod, "gh_get_raw", lambda path: "[]")
 

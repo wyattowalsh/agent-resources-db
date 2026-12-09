@@ -175,13 +175,11 @@ def get_secret(secret_names: tuple[str, ...], label: str) -> str | None:
 # Pure env-var lookup at import (zero network/secret-client side effects); call resolve_runtime_secrets() in pipeline
 GITHUB_TOKEN: str | None = (os.getenv("GITHUB_TOKEN") or os.getenv("GH_TOKEN") or os.getenv("GITHUB_PAT") or "").strip() or None
 GLAMA_API_KEY: str | None = (os.getenv("GLAMA_API_KEY") or os.getenv("GLAMA_TOKEN") or os.getenv("GLAMA_KEY") or "").strip() or None
-PULSEMCP_API_KEY: str | None = (os.getenv("PULSEMCP_API_KEY") or os.getenv("PULSEMCP_KEY") or "").strip() or None
-PULSEMCP_TENANT_ID: str | None = (os.getenv("PULSEMCP_TENANT_ID") or "").strip() or None
 
 
 def resolve_runtime_secrets() -> tuple[str | None, str | None]:
     """Resolve Kaggle/Colab/env secrets on demand, refresh HTTP headers, and reset stale clients."""
-    global GITHUB_TOKEN, GLAMA_API_KEY, PULSEMCP_API_KEY, PULSEMCP_TENANT_ID
+    global GITHUB_TOKEN, GLAMA_API_KEY
     changed = False
     if not GITHUB_TOKEN:
         if tok := get_secret(("GITHUB_TOKEN", "GH_TOKEN", "GITHUB_PAT"), "GitHub token"):
@@ -191,22 +189,10 @@ def resolve_runtime_secrets() -> tuple[str | None, str | None]:
         if key := get_secret(("GLAMA_API_KEY", "GLAMA_TOKEN", "GLAMA_KEY"), "Glama API key"):
             GLAMA_API_KEY = key
             changed = True
-    if not PULSEMCP_API_KEY:
-        if pkey := get_secret(("PULSEMCP_API_KEY", "PULSEMCP_KEY"), "PulseMCP API key"):
-            PULSEMCP_API_KEY = pkey
-            changed = True
-    if not PULSEMCP_TENANT_ID:
-        if tid := get_secret(("PULSEMCP_TENANT_ID",), "PulseMCP tenant ID"):
-            PULSEMCP_TENANT_ID = tid
-            changed = True
     if GITHUB_TOKEN:
         GH_HEADERS["Authorization"] = f"Bearer {GITHUB_TOKEN}"
     if GLAMA_API_KEY:
         GLAMA_HEADERS["Authorization"] = f"Bearer {GLAMA_API_KEY}"
-    if PULSEMCP_API_KEY:
-        PULSEMCP_HEADERS["X-API-Key"] = PULSEMCP_API_KEY
-    if PULSEMCP_TENANT_ID:
-        PULSEMCP_HEADERS["X-Tenant-ID"] = PULSEMCP_TENANT_ID
     if changed:
         close_all_clients()
     return GITHUB_TOKEN, GLAMA_API_KEY
@@ -484,12 +470,6 @@ if GLAMA_API_KEY:
 
 PUBLIC_JSON_HEADERS = {"Accept": "application/json", "User-Agent": f"agent-resources-medallion/{__version__}"}
 
-PULSEMCP_HEADERS = {"Accept": "application/json", "User-Agent": f"agent-resources-medallion/{__version__}"}
-if PULSEMCP_API_KEY:
-    PULSEMCP_HEADERS["X-API-Key"] = PULSEMCP_API_KEY
-if PULSEMCP_TENANT_ID:
-    PULSEMCP_HEADERS["X-Tenant-ID"] = PULSEMCP_TENANT_ID
-
 
 @retry(retry=retry_if_exception(_is_gh_retryable), wait=WaitGitHubRateLimit(), stop=stop_after_attempt(6), before_sleep=_log_retry, reraise=True)
 def gh_get(path: str, params: dict | None = None) -> dict:
@@ -516,13 +496,12 @@ def glama_get(path: str, params: dict | None = None) -> dict:
     return resp.json()
 
 
-@retry(retry=retry_if_exception(_is_registry_retryable), wait=WaitStandardRateLimit(), stop=stop_after_attempt(5), before_sleep=_log_retry, reraise=True)
-def pulsemcp_get(path: str, params: dict | None = None) -> dict:
-    if not PULSEMCP_API_KEY:
-        raise RuntimeError("PULSEMCP_API_KEY missing.")
-    resp = get_http_client("pulsemcp", "https://api.pulsemcp.com", PULSEMCP_HEADERS).get(path, params=params)
+@retry(retry=retry_if_exception(_is_registry_retryable), wait=WaitStandardRateLimit(), stop=stop_after_attempt(4), before_sleep=_log_retry, reraise=True)
+def fetch_bytes(url: str) -> bytes:
+    """Download binary/Parquet datasets over HTTP/2 with retries and identifying User-Agent."""
+    resp = get_http_client("hf_data", "https://huggingface.co", {"User-Agent": PUBLIC_JSON_HEADERS["User-Agent"]}).get(url)
     resp.raise_for_status()
-    return resp.json()
+    return resp.content
 
 
 @retry(retry=retry_if_exception(_is_registry_retryable), wait=WaitStandardRateLimit(), stop=stop_after_attempt(5), before_sleep=_log_retry, reraise=True)
@@ -602,6 +581,8 @@ KAGGLE_ARTIFACT_FILES: tuple[str, ...] = (
     "gold_registry_gap_mart.parquet",
     "gold_topic_governance_mart.parquet",
     "silver_repo_readmes.parquet",
+    "chartdb_schema.json",
+    "schema.dbml",
     "gold_manifest.json",
     "dataset-metadata.json",
 )

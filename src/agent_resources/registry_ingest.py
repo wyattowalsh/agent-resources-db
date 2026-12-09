@@ -1,6 +1,7 @@
 """Ingests 8 pluggable external directories into Bronze + unified SilverRegistryListing."""
 from __future__ import annotations
 
+import io
 import json
 import re
 import time
@@ -17,13 +18,13 @@ from .clients import (
     PUBLIC_JSON_HEADERS,
     AdaptiveRateController,
     async_http2_map,
+    fetch_bytes,
     gh_get,
     gh_get_raw,
     glama_get,
     logger,
     official_mcp_get,
     payload_sha256,
-    pulsemcp_get,
     run_async,
     stealth_browser_fetch,
     stealth_get_text,
@@ -365,13 +366,16 @@ def sync_glama(
     return total
 
 
+MCPTOPLIST_PARQUET_URL = "https://huggingface.co/datasets/BIFF-AI/mcptoplist/resolve/main/servers.parquet"
+
+
 @register_source(
     SourceSpec(
         name="pulsemcp",
-        label="PulseMCP Directory",
+        label="PulseMCP Directory (via mcptoplist.com CC BY 4.0)",
         group="mcp_registry",
-        requires_secret="PULSEMCP_API_KEY",
-        description="PulseMCP v0.1 Sub-Registry API (requires optional PULSEMCP_API_KEY; gracefully skipped if unset).",
+        attribution_url="https://mcptoplist.com",
+        description="Credential-free PulseMCP server catalog from the daily CC BY 4.0 BIFF-AI/mcptoplist Parquet dataset.",
     )
 )
 def sync_pulsemcp(
@@ -384,39 +388,71 @@ def sync_pulsemcp(
 ) -> int:
     if pulsemcp_max_pages is not None:
         max_pages = pulsemcp_max_pages
-    if not _clients.PULSEMCP_API_KEY:
-        logger.info("Skipping PulseMCP (PULSEMCP_API_KEY not set; v0beta retired with 410 Gone, v0.1 requires X-API-Key).")
-        return 0
-    total = 0
+    row_cap = None if max_pages is None else max(max_pages * 100, 100)
+    added = 0
     with Session(engine) as session:
-        ckey = "pulsemcp:v0.1/servers:cursor"
-        should_run, cursor = _should_sync_cursor(session, ckey, ttl_hours, reset_cursors)
-        if should_run:
-            pages = 0
-            pbar = tqdm(total=max_pages, desc="PulseMCP /v0.1/servers", unit="page")
-            try:
-                while max_pages is None or pages < max_pages:
-                    params: dict[str, object] = {"limit": 100}
-                    if cursor:
-                        params["cursor"] = cursor
-                    data = pulsemcp_get("/v0.1/servers", params=params)
-                    items = data.get("servers") or []
-                    for it in items:
-                        _upsert_mcp_item(session, "pulsemcp", "/v0.1/servers", it, is_official_reg=False)
-                    total += len(items)
-                    next_cur = str((data.get("metadata") or {}).get("nextCursor") or "")
-                    has_next = bool(next_cur) and len(items) > 0
-                    session.merge(BronzeFetchLog(cache_key=ckey, source="pulsemcp", endpoint="/v0.1/servers", item_count=len(items), incomplete_results=has_next, next_cursor=next_cur))
-                    session.commit()
-                    pages += 1
-                    pbar.update(1)
-                    if not has_next or not items:
-                        break
-                    cursor = next_cur
-                    time.sleep(0.15)
-            finally:
-                pbar.close()
-    return total
+        ckey = "pulsemcp:mcptoplist:servers.parquet"
+        if not reset_cursors and is_cache_fresh(session, ckey, ttl_hours=ttl_hours):
+            return 0
+
+        raw_bytes = fetch_bytes(MCPTOPLIST_PARQUET_URL)
+        df = pl.read_parquet(io.BytesIO(raw_bytes))
+        if "on_pulsemcp" not in df.columns:
+            logger.warning("mcptoplist servers.parquet missing 'on_pulsemcp' column; skipping PulseMCP ingest.")
+            return 0
+
+        filt = pl.col("on_pulsemcp").fill_null(False)
+        if "is_active" in df.columns:
+            filt = filt & pl.col("is_active").fill_null(True)
+        pulse_df = df.filter(filt)
+        if "repo_stars_current" in pulse_df.columns:
+            pulse_df = pulse_df.sort("repo_stars_current", descending=True, nulls_last=True)
+        if row_cap is not None:
+            pulse_df = pulse_df.head(row_cap)
+
+        for row in pulse_df.iter_rows(named=True):
+            ext_id = str(row.get("canonical_server_key") or row.get("name") or "")
+            if not ext_id:
+                continue
+            name = str(row.get("name") or ext_id)
+            repo_url = str(row.get("repo_url") or "")
+            gh_full, subpath = parse_github_repo_url(repo_url)
+            stars_val = int(row.get("repo_stars_current") or 0)
+            is_off = bool(row.get("on_official_mcp_registry") or False)
+            rec_payload = {
+                "canonical_server_key": ext_id,
+                "name": name,
+                "repo_url": repo_url,
+                "repo_stars_current": stars_val,
+                "mcptoplist_rank": row.get("mcptoplist_rank"),
+                "first_seen": str(row.get("first_seen") or ""),
+                "attribution": "MCP Ecosystem Dataset, mcptoplist.com (CC BY 4.0)",
+            }
+            upsert_bronze(session, "pulsemcp", ext_id, MCPTOPLIST_PARQUET_URL, rec_payload)
+            session.merge(
+                SilverRegistryListing(
+                    source="pulsemcp",
+                    external_id=ext_id,
+                    listing_type="mcp_server",
+                    name=name,
+                    title=name,
+                    description="",
+                    canonical_url="https://mcptoplist.com",
+                    repo_url=repo_url,
+                    github_full_name_lower=gh_full,
+                    repo_subpath=subpath,
+                    registry_stars=stars_val,
+                    is_official=is_off,
+                    attributes_json=json.dumps(["mcptoplist_cc_by_4", "on_pulsemcp"]),
+                    updated_at=utcnow(),
+                )
+            )
+            added += 1
+
+        session.merge(BronzeFetchLog(cache_key=ckey, source="pulsemcp", endpoint=MCPTOPLIST_PARQUET_URL, item_count=added))
+        session.commit()
+    logger.info(f"PulseMCP (via BIFF-AI/mcptoplist CC BY 4.0) -> +{added:,} MCP server listings")
+    return added
 
 
 @register_source(

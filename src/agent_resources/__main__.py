@@ -7,7 +7,8 @@ import sys
 from collections.abc import Sequence
 
 from ._version import __version__
-from .clients import KAGGLE_DATASET_SLUG
+from .chartdb import export_chartdb_artifacts
+from .clients import DB_PATH, KAGGLE_DATASET_SLUG, WORK_DIR
 from .models import PipelineConfig
 from .pipeline import run_pipeline
 from .plugins import list_metrics, list_sources, list_taxonomy_rules, load_external_plugins
@@ -26,7 +27,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--publish-kaggle", action="store_true", help="Publish exported artifacts to Kaggle Dataset via kagglehub")
     parser.add_argument("--kaggle-slug", type=str, default=KAGGLE_DATASET_SLUG, help="Target Kaggle Dataset slug (<owner>/<dataset>)")
     parser.add_argument("--dry-run", action="store_true", help="Run pipeline without publishing to Kaggle and print DQ summary")
+    parser.add_argument("--export-chartdb", action="store_true", help="Export ChartDB SQLite JSON and DBML schema diagrams from DB_PATH and exit")
     args = parser.parse_args(argv)
+
+    if args.export_chartdb:
+        json_path, dbml_path, schema = export_chartdb_artifacts(db_path=DB_PATH, work_dir=WORK_DIR)
+        print(json.dumps({"chartdb_json": str(json_path), "dbml": str(dbml_path), "tables": len(schema["tables"]), "views": len(schema["views"]), "foreign_keys": len(schema["fk_info"])}, indent=2))
+        return 0
 
     if args.list_plugins:
         load_external_plugins()

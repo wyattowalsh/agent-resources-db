@@ -69,7 +69,7 @@ class PipelineConfig(BaseModel):
     backfill_ttl_hours: float = PydanticField(default=720.0, ge=0.0, description="Cache TTL in hours for 404 skips and cached READMEs")
     official_mcp_max_pages: int | None = PydanticField(default=50, description="Max cursor pages (100/page) for Official MCP Registry; None=all")
     glama_max_pages: int | None = PydanticField(default=50, description="Max cursor pages (100/page) for Glama.ai; None=all")
-    pulsemcp_max_pages: int | None = PydanticField(default=50, description="Max cursor pages (100/page) for PulseMCP v0.1 (skipped if PULSEMCP_API_KEY unset); None=all")
+    pulsemcp_max_pages: int | None = PydanticField(default=50, description="Max PulseMCP batches (100 rows/batch) ingested from daily CC BY 4.0 BIFF-AI/mcptoplist Parquet; None=all")
     mcpso_max_urls: int = PydanticField(default=2000, ge=0, description="Maximum mcp.so sitemap server URLs to ingest")
     backfill_top_n: int = PydanticField(default=250, ge=0, description="Max registry-only GitHub gap repos to backfill via Core API")
     refresh_stale_top_n: int = PydanticField(default=100, ge=0, description="Max existing top-starred repos older than stale_repo_ttl_hours to refresh via Core API")

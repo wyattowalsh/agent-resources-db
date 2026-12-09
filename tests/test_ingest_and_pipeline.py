@@ -116,7 +116,6 @@ def test_full_offline_pipeline_e2e_with_plugins(tmp_path: Path, monkeypatch: pyt
     monkeypatch.setattr(reg_mod, "gh_get_raw", fake_gh_get_raw)
     monkeypatch.setattr(reg_mod.time, "sleep", lambda _s: None)
     monkeypatch.setattr(clients_mod, "GLAMA_API_KEY", "test-key")
-    monkeypatch.setattr(clients_mod, "PULSEMCP_API_KEY", "test-pulse-key")
     monkeypatch.setattr(reg_mod, "SKILLS_SH_SEED_QUERIES", ["agent"])
 
     # Mock external registries
@@ -157,20 +156,27 @@ def test_full_offline_pipeline_e2e_with_plugins(tmp_path: Path, monkeypatch: pyt
             "pageInfo": {"hasNextPage": False, "endCursor": ""},
         },
     )
-    monkeypatch.setattr(
-        reg_mod,
-        "pulsemcp_get",
-        lambda path, params=None: {
-            "servers": [
-                {
-                    "name": "pulse-fs",
-                    "source_code_url": f"{HTTPS}github.com/modelcontextprotocol/servers",
-                    "package_download_count": 9000,
-                }
-            ],
-            "metadata": {"nextCursor": ""},
-        },
-    )
+
+    def _fake_mcptoplist_parquet(_url: str) -> bytes:
+        import io
+
+        buf = io.BytesIO()
+        pl.DataFrame(
+            {
+                "canonical_server_key": ["modelcontextprotocol/servers"],
+                "name": ["pulse-fs"],
+                "repo_url": [f"{HTTPS}github.com/modelcontextprotocol/servers"],
+                "on_pulsemcp": [True],
+                "is_active": [True],
+                "on_official_mcp_registry": [True],
+                "repo_stars_current": [18000],
+                "mcptoplist_rank": [1],
+                "first_seen": ["2025-01-01"],
+            }
+        ).write_parquet(buf)
+        return buf.getvalue()
+
+    monkeypatch.setattr(reg_mod, "fetch_bytes", _fake_mcptoplist_parquet)
     monkeypatch.setattr(
         reg_mod,
         "stealth_get_text",
@@ -247,8 +253,15 @@ def test_full_offline_pipeline_e2e_with_plugins(tmp_path: Path, monkeypatch: pyt
             "silver_repo_readmes.parquet",
             "gold_manifest.json",
             "dataset-metadata.json",
+            "chartdb_schema.json",
+            "schema.dbml",
         ):
             assert (tmp_path / fname).exists(), f"Missing artifact: {fname}"
+
+        cdb_schema = json.loads((tmp_path / "chartdb_schema.json").read_text())
+        assert len(cdb_schema["tables"]) >= 8
+        assert len(cdb_schema["pk_info"]) >= 8
+        assert len(cdb_schema["views"]) >= 5
 
         listings_mart = pl.read_parquet(tmp_path / "gold_registry_listings_mart.parquet")
         assert listings_mart.height >= 1
