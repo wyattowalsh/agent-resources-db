@@ -516,4 +516,89 @@ def test_upsert_silver_repo_handles_rename_collision_on_existing_repo(
         assert r2 is not None and r2.full_name_lower == "org/target-name#stale_1002"
 
 
+def test_glama_empty_canonical_url_triggers_dq_attribution_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Empty Glama canonical_url must not produce [''] in glama_urls or bypass the DQ attribution gate."""
+    _bind_temp_medallion(tmp_path, monkeypatch)
+    init_and_upgrade_alembic()
+    with Session(models_mod.engine) as session:
+        session.add(
+            SilverRepo(
+                id=301,
+                full_name="acme/glama-no-url",
+                full_name_lower="acme/glama-no-url",
+                description="Glama MCP server missing canonical URL",
+                stars=250,
+                forks=20,
+                language="TypeScript",
+                license_spdx="MIT",
+                created_at="2025-06-01T00:00:00Z",
+                pushed_at="2026-12-08T00:00:00Z",
+                topics_json='["mcp-server"]',
+            )
+        )
+        session.add(
+            SilverRegistryListing(
+                source="glama",
+                external_id="glama-missing-url",
+                listing_type="mcp_server",
+                name="glama-no-url",
+                canonical_url="",
+                github_full_name_lower="acme/glama-no-url",
+            )
+        )
+        session.commit()
+
+    gold_df = build_gold_marts()
+    row = gold_df.row(0, named=True)
+    assert row["is_on_glama"] is True
+    assert row["glama_urls"] == []
+    dq = gold_mod.run_data_quality_gates(gold_df)
+    assert dq["glama_missing_attribution_url"] == 1
+    assert dq["passed"] is False
+
+
+def test_parse_reset_delay_rejects_non_finite_values() -> None:
+    """_parse_reset_delay must return None for NaN and +/-Inf instead of clamping to max_s."""
+    for bad in ("inf", "-inf", "Infinity", "nan", float("inf"), float("-inf"), float("nan")):
+        assert clients_mod._parse_reset_delay(bad) is None
+
+
+def test_analytics_notebooks_embedded_sql_and_parquet_contracts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every SQL query and input Parquet filename in the 3 modular analytics notebooks matches the live schema."""
+    import ast
+    import re
+
+    import nbformat
+
+    db_path = _bind_temp_medallion(tmp_path, monkeypatch)
+    init_and_upgrade_alembic()
+    kaggle_dir = Path(__file__).resolve().parent.parent / "kaggle"
+    allowed_inputs = set(clients_mod.KAGGLE_ARTIFACT_FILES) | {"repo_embeddings_2d.parquet"}
+    sql_checked = 0
+
+    with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as conn:
+        for nb_path in sorted(kaggle_dir.glob("0*.ipynb")):
+            nb = nbformat.read(nb_path, as_version=4)
+            for cell in nb.cells:
+                if cell.cell_type != "code":
+                    continue
+                for pq in re.findall(r"[\w.-]+\.parquet", cell.source):
+                    assert pq in allowed_inputs, f"Unexpected Parquet reference {pq} in {nb_path.name}"
+                py_src = "\n".join(
+                    "" if ln.lstrip().startswith(("!", "%")) else ln for ln in cell.source.splitlines()
+                )
+                tree = ast.parse(py_src)
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                        s = node.value.strip()
+                        if s.upper().startswith("SELECT ") and " FROM " in s.upper():
+                            conn.execute(s).fetchall()
+                            sql_checked += 1
+    assert sql_checked >= 7
+
+
 

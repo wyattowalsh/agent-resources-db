@@ -32,7 +32,7 @@ def _repo_link(full_name: str, official: bool = False) -> str:
     fn = html.escape(full_name)
     badge = f' {_pill("Official", "#ede9fe", "#5b21b6")}' if official else ""
     return (
-        f'<a href="https://github.com/{fn}" target="_blank" '
+        f'<a href="https://github.com/{fn}" target="_blank" rel="noopener noreferrer" '
         f'style="color:#0f172a;font-weight:700;text-decoration:none;">{fn}</a>{badge}'
     )
 
@@ -405,7 +405,7 @@ def render_dashboard_html(
     manifest: dict[str, Any] = json.loads(manifest_path.read_text(encoding="utf-8"))
     dq = manifest.get("data_quality", {})
 
-    with sqlite3.connect(dpath) as conn:
+    with sqlite3.connect(f"file:{dpath}?mode=ro", uri=True) as conn:
         cat_rows = conn.execute(
             "SELECT primary_category, repo_count, official_repos, active_90d_repos, avg_stars FROM v_category_summary"
         ).fetchall()

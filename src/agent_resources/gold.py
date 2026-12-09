@@ -343,7 +343,7 @@ def build_gold_marts(
                 pl.col("listing_type").unique().alias("listing_types"),
                 pl.col("is_official").any().alias("has_official_listing"),
                 pl.col("registry_stars").max().alias("max_registry_stars"),
-                pl.col("canonical_url").filter(pl.col("source") == "glama").unique().alias("glama_urls"),
+                pl.col("canonical_url").filter((pl.col("source") == "glama") & (pl.col("canonical_url") != "")).unique().alias("glama_urls"),
                 pl.col("canonical_url").filter(pl.col("canonical_url") != "").unique().alias("all_listing_urls"),
                 pl.col("repo_subpath").filter(pl.col("repo_subpath") != "").unique().alias("monorepo_subpaths"),
             )

@@ -6,6 +6,7 @@ import atexit
 import hashlib
 import inspect
 import json
+import math
 import os
 import random
 import shutil
@@ -220,7 +221,7 @@ def _parse_reset_delay(raw_val: str | float | int | None, min_s: float = 2.0, ma
             except (TypeError, ValueError, OverflowError):
                 return None
         return None
-    if val != val:  # NaN check
+    if not math.isfinite(val):
         return None
     wait_s = (val - time.time()) if val > 1_000_000_000 else val
     return min(max(wait_s + 1.0, min_s), max_s)
