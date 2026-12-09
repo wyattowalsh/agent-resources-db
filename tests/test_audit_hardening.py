@@ -127,6 +127,21 @@ def test_secondary_pandera_failure_isolated_and_custom_dataset_slug(
             )
         )
         session.add(
+            SilverRepo(
+                id=78,
+                full_name="acme/noassert-agent",
+                full_name_lower="acme/noassert-agent",
+                description="Custom license agent",
+                stars=90,
+                forks=5,
+                language="TypeScript",
+                license_spdx="NOASSERTION",
+                created_at="2025-02-01T00:00:00Z",
+                pushed_at="2026-12-01T00:00:00Z",
+                topics_json='["ai-agent"]',
+            )
+        )
+        session.add(
             SilverRegistryListing(
                 source="official_mcp",
                 external_id="acme/mcp-demo",
@@ -147,15 +162,28 @@ def test_secondary_pandera_failure_isolated_and_custom_dataset_slug(
 
     errs: dict[str, str] = {}
     gold_df = build_gold_marts(stage_errors=errs, dataset_slug="custom-owner/custom-slug")
-    assert gold_df.height == 1
+    assert gold_df.height == 2
     assert "validate_registry_listings_mart" in errs
     assert "validate_daily_repo_snapshots" in errs
     assert "validate_daily_ecosystem_snapshots" in errs
 
     manifest = json.loads((tmp_path / "gold_manifest.json").read_text(encoding="utf-8"))
     assert manifest["data_quality"]["passed"] is False
+    assert "NOASSERTION" not in manifest["top_licenses"]
+    assert manifest["top_licenses"] == {"MIT": 1}
     meta = json.loads((tmp_path / "dataset-metadata.json").read_text(encoding="utf-8"))
     assert meta["id"] == "custom-owner/custom-slug"
+
+    # Verify BronzePipelineRun in SQLite stayed synchronized with gold_manifest.json (no split-brain)
+    from sqlmodel import select
+
+    from agent_resources.models import BronzePipelineRun
+
+    with Session(models_mod.engine) as session:
+        runs = session.exec(select(BronzePipelineRun)).all()
+        assert len(runs) == 1
+        assert runs[0].dq_passed is False
+        assert runs[0].status == "partial"
 
 
 def test_backfill_and_readmes_logs_unexpected_errors_without_crashing(

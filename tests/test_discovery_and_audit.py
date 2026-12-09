@@ -316,7 +316,7 @@ def test_monorepo_sums_within_source_and_maxes_across_sources(
 
 
 def test_analytics_notebook_and_view_descriptions_are_complete(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Analytics notebook validates under nbformat v4 and all 13 SQL views carry rich tbls descriptions."""
+    """All 3 modular analytics notebooks validate under nbformat v4 and all 13 SQL views carry rich tbls descriptions."""
     import ast
 
     import nbformat
@@ -331,13 +331,24 @@ def test_analytics_notebook_and_view_descriptions_are_complete(tmp_path: Path, m
     for v in views:
         assert v["comment"] and v["comment"] != "Analytical Gold/Silver SQL view"
 
-    nb_path = Path(__file__).resolve().parent.parent / "kaggle" / "agent-resources-analytics.ipynb"
-    nb = nbformat.read(nb_path, as_version=4)
-    nbformat.validate(nb)
-    assert len(nb.cells) >= 10
-    for cell in nb.cells:
-        if cell.cell_type == "code":
-            py_src = "\n".join("" if ln.lstrip().startswith(("!", "%")) else ln for ln in cell.source.splitlines())
-            ast.parse(py_src)
+    kaggle_dir = Path(__file__).resolve().parent.parent / "kaggle"
+    modular_nbs = [
+        ("01-ecosystem-eda-discovery.ipynb", 8),
+        ("02-ml-networks-registries.ipynb", 7),
+        ("03-semantic-omni-embeddings.ipynb", 5),
+    ]
+    for nb_name, expected_cells in modular_nbs:
+        nb_path = kaggle_dir / nb_name
+        nb = nbformat.read(nb_path, as_version=4)
+        nbformat.validate(nb)
+        assert len(nb.cells) == expected_cells
+        full_src = "\n".join(c.source for c in nb.cells if c.cell_type == "code")
+        for cell in nb.cells:
+            if cell.cell_type == "code":
+                py_src = "\n".join("" if ln.lstrip().startswith(("!", "%")) else ln for ln in cell.source.splitlines())
+                ast.parse(py_src)
+        # Guard against Parquet column mismatch regressions (gold_agent_repo_mart.parquet uses 'id' & 'sources')
+        assert 'embed_df.select(["repo_id"' not in full_src
+        assert "registry_sources" not in full_src
 
 

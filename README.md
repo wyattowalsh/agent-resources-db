@@ -31,7 +31,11 @@ print(
 )
 ```
 
-Or query the sealed SQLite database directly with **13 built-in analytical views** (including `v_hidden_gems`, `v_rising_stars`, `v_category_champions`, `v_mcp_powerhouses`, and `v_repo_momentum`), or open the ready-to-run **[Kaggle Deep Analytics Notebook](kaggle/agent-resources-analytics.ipynb)** (14 modules combining Plotly, Seaborn, Matplotlib, SciPy, scikit-learn, NetworkX, Polars, SQLite, and zero-cost OSS semantic & omni-modal embeddings):
+Or query the sealed SQLite database directly with **13 built-in analytical views** (including `v_hidden_gems`, `v_rising_stars`, `v_category_champions`, `v_mcp_powerhouses`, and `v_repo_momentum`), or run the **3 Modular Kaggle Analytics Notebooks**:
+
+- **[Part 1 · Ecosystem EDA & Discovery](kaggle/01-ecosystem-eda-discovery.ipynb)** — Fast CPU (~15s): Lorenz/Gini, Zipf power-law, Plotly Sunburst, Seaborn Violin/Boxen, Spearman/MWU freshness tests, Hidden Gems, Rising Newcomers, Champions & MCP Powerhouses.
+- **[Part 2 · ML, Networks & Governance](kaggle/02-ml-networks-registries.ipynb)** — (~25s CPU): Silhouette-tuned K-Means + PCA archetypes, 8-registry Jaccard overlap, NetworkX PageRank topic constellation, Language/License heatmaps, pruning audit & TF-IDF bigrams.
+- **[Part 3 · OSS Semantic & Omni Embeddings](kaggle/03-semantic-omni-embeddings.ipynb)** — Zero-API-key `BAAI/bge-small-en-v1.5` / FastEmbed / LSA-SVD + README & telemetry fusion, UMAP/t-SNE atlas, intra/inter-category cosine separability, semantic search, competitor radar & opt-in CLIP/SigLIP vision hook.
 
 ```sql
 -- High-velocity, licensed, registry-validated hidden gems (50–5,000 stars)

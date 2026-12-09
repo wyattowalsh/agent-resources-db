@@ -1,4 +1,8 @@
-"""Builds the comprehensive, multi-library Kaggle Deep Analytics notebook (Plotly + Seaborn + Matplotlib + SciPy + scikit-learn + NetworkX + OSS Semantic/Omni Embeddings)."""
+"""Builds the 3 semantically modular Kaggle Deep Analytics notebooks:
+  1. kaggle/01-ecosystem-eda-discovery.ipynb   — Fast CPU EDA, Statistical Tests & Discovery Atlas
+  2. kaggle/02-ml-networks-registries.ipynb    — Silhouette-Tuned ML Archetypes, Registry Jaccard, Topic Networks & NLP
+  3. kaggle/03-semantic-omni-embeddings.ipynb  — Zero-API-Key OSS Semantic & Omni-Modal Embeddings, Vector Search & Radar
+"""
 from __future__ import annotations
 
 import ast
@@ -8,7 +12,7 @@ from pathlib import Path
 from agent_resources._version import __version__
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT = ROOT / "kaggle" / "agent-resources-analytics.ipynb"
+KAGGLE_DIR = ROOT / "kaggle"
 
 
 def _lines(text: str) -> list[str]:
@@ -35,61 +39,51 @@ def code_cell(title: str, body: str) -> dict:
     }
 
 
-HERO_MD = f"""
+def _hero_html(
+    *,
+    part_label: str,
+    title: str,
+    subtitle: str,
+    accent: str,
+    pills: list[tuple[str, str, str, str]],
+    cards: list[tuple[str, str, str]],
+) -> str:
+    pill_html = "\n      ".join(
+        f'<span style="background:{bg};border:1px solid {bd};color:{fg};padding:3px 11px;border-radius:999px;font-size:12px;font-weight:700;">{txt}</span>'
+        for txt, bg, bd, fg in pills
+    )
+    card_html = "\n    ".join(
+        f'<div style="background:#fff;border:1px solid #e2e8f0;border-left:3px solid {c_acc};border-radius:10px;padding:10px 12px;">'
+        f'<div style="font-size:11px;font-weight:800;text-transform:uppercase;color:{c_acc};letter-spacing:0.05em;">{c_title}</div>'
+        f'<div style="font-size:12px;color:#475569;margin-top:3px;">{c_desc}</div></div>'
+        for c_title, c_desc, c_acc in cards
+    )
+    return f"""
 <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;border-radius:16px;overflow:hidden;border:1px solid #1e293b;box-shadow:0 12px 32px rgba(15,23,42,0.18);margin-bottom:14px;">
-  <div style="height:4px;background:linear-gradient(90deg,#14b8a6 0%,#38bdf8 45%,#818cf8 75%,#f472b6 100%);"></div>
-  <div style="background:linear-gradient(135deg,#090d16 0%,#0f172a 50%,#0f3d3e 100%);padding:26px 30px;color:#f8fafc;">
+  <div style="height:4px;background:linear-gradient(90deg,{accent} 0%,#38bdf8 50%,#818cf8 100%);"></div>
+  <div style="background:linear-gradient(135deg,#090d16 0%,#0f172a 55%,#0f3d3e 100%);padding:26px 30px;color:#f8fafc;">
     <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
-      <span style="background:rgba(20,184,166,0.22);border:1px solid rgba(94,234,212,0.45);color:#99f6e4;padding:3px 11px;border-radius:999px;font-size:12px;font-weight:700;">v{__version__} &middot; Schema 3.0.0</span>
-      <span style="background:rgba(56,189,248,0.18);border:1px solid rgba(125,211,252,0.4);color:#bae6fd;padding:3px 11px;border-radius:999px;font-size:12px;font-weight:600;">Plotly &middot; Seaborn &middot; Matplotlib</span>
-      <span style="background:rgba(167,139,250,0.2);border:1px solid rgba(196,181,253,0.4);color:#ddd6fe;padding:3px 11px;border-radius:999px;font-size:12px;font-weight:600;">SciPy &middot; scikit-learn &middot; NetworkX</span>
-      <span style="background:rgba(244,114,182,0.2);border:1px solid rgba(249,168,212,0.4);color:#fbcfe8;padding:3px 11px;border-radius:999px;font-size:12px;font-weight:600;">OSS Semantic &amp; Omni Embeddings (BGE / CLIP / UMAP)</span>
-      <span style="background:rgba(251,191,36,0.2);border:1px solid rgba(253,224,71,0.4);color:#fef08a;padding:3px 11px;border-radius:999px;font-size:12px;font-weight:600;">Polars + SQLite (13 Views)</span>
+      <span style="background:rgba(20,184,166,0.22);border:1px solid rgba(94,234,212,0.45);color:#99f6e4;padding:3px 11px;border-radius:999px;font-size:12px;font-weight:700;">{part_label} &middot; v{__version__}</span>
+      {pill_html}
     </div>
-    <h1 style="margin:0 0 8px 0;font-size:26px;font-weight:800;letter-spacing:-0.025em;color:#ffffff;">AI Agent Ecosystem &mdash; Deep Analytics, Semantic Embeddings &amp; Discovery Atlas</h1>
-    <p style="margin:0;font-size:14px;line-height:1.6;color:#cbd5e1;max-width:920px;">
-      Publication-grade exploratory, statistical, network, ML, and vector-embedding atlas of the <code>wyattowalsh/agent-resources-db</code>
-      Medallion dataset. Unifies custom-themed <b>Plotly</b> explorers, <b>Seaborn &amp; Matplotlib</b> distributions, <b>SciPy</b> tests,
-      <b>scikit-learn</b> PCA/K-Means/TF-IDF, <b>NetworkX</b> topic constellations, and zero-cost open-weights
-      <b>Semantic &amp; Omni-Modal Embeddings</b> (<code>BAAI/bge-small-en-v1.5</code> / <code>CLIP</code> + UMAP/t-SNE + Cosine Search).
-    </p>
+    <h1 style="margin:0 0 8px 0;font-size:25px;font-weight:800;letter-spacing:-0.025em;color:#ffffff;">{title}</h1>
+    <p style="margin:0;font-size:14px;line-height:1.6;color:#cbd5e1;max-width:920px;">{subtitle}</p>
   </div>
-  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;padding:14px 20px;background:#f8fafc;border-top:1px solid #e2e8f0;color:#0f172a;">
-    <div style="background:#fff;border:1px solid #e2e8f0;border-left:3px solid #0f766e;border-radius:10px;padding:10px 12px;">
-      <div style="font-size:11px;font-weight:800;text-transform:uppercase;color:#0f766e;letter-spacing:0.05em;">Modules 1–4 · Stats &amp; Structure</div>
-      <div style="font-size:12px;color:#475569;margin-top:3px;">KPIs, Lorenz/Gini, Zipf fit, Sunburst, Violin/Boxen, Spearman &amp; Freshness ECDF</div>
-    </div>
-    <div style="background:#fff;border:1px solid #e2e8f0;border-left:3px solid #0284c7;border-radius:10px;padding:10px 12px;">
-      <div style="font-size:11px;font-weight:800;text-transform:uppercase;color:#0284c7;letter-spacing:0.05em;">Modules 5–7 · Discovery &amp; MCP</div>
-      <div style="font-size:12px;color:#475569;margin-top:3px;">Hidden Gems, Rising Newcomers, Category Champions &amp; MCP Powerhouses</div>
-    </div>
-    <div style="background:#fff;border:1px solid #e2e8f0;border-left:3px solid #7c3aed;border-radius:10px;padding:10px 12px;">
-      <div style="font-size:11px;font-weight:800;text-transform:uppercase;color:#7c3aed;letter-spacing:0.05em;">Modules 8–12 · ML, Graph &amp; Text</div>
-      <div style="font-size:12px;color:#475569;margin-top:3px;">PCA/K-Means, Registry Jaccard, Topic NetworkX, Licenses, README &amp; TF-IDF</div>
-    </div>
-    <div style="background:#fff;border:1px solid #e2e8f0;border-left:3px solid #db2777;border-radius:10px;padding:10px 12px;">
-      <div style="font-size:11px;font-weight:800;text-transform:uppercase;color:#db2777;letter-spacing:0.05em;">Modules 13–14 · OSS Embeddings</div>
-      <div style="font-size:12px;color:#475569;margin-top:3px;">BGE/FastEmbed/LSA + Omni Fusion, UMAP Atlas, Semantic Search, Competitor Radar &amp; CLIP</div>
-    </div>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;padding:14px 20px;background:#f8fafc;border-top:1px solid #e2e8f0;color:#0f172a;">
+    {card_html}
   </div>
 </div>
 """
 
-cells = [
-    md_cell(HERO_MD),
-    code_cell(
-        "1. Environment Setup, Styling & Zero-Friction Dataset Loader (Kaggle / kagglehub / Local)",
-        """
+
+SHARED_SETUP_BODY = """
 import html
 import json
 import re
 import sqlite3
-from collections import Counter
-from itertools import combinations
 from pathlib import Path
 
 import matplotlib.pyplot as plt
-import networkx as nx
 import numpy as np
 import pandas as pd
 import plotly.express as px
@@ -99,10 +93,6 @@ import polars as pl
 import seaborn as sns
 from IPython.display import HTML, display
 from scipy import stats
-from sklearn.cluster import KMeans
-from sklearn.decomposition import PCA
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.preprocessing import StandardScaler
 
 # Unified Atlas Visual Design System (Plotly + Seaborn + Matplotlib)
 ATLAS_PALETTE = ["#0f766e", "#0284c7", "#7c3aed", "#d97706", "#059669", "#e11d48", "#4f46e5", "#0891b2"]
@@ -186,11 +176,6 @@ readmes_df = (
     if (DATA_DIR / "silver_repo_readmes.parquet").exists()
     else pl.DataFrame()
 )
-eco_snaps_df = (
-    pl.read_parquet(DATA_DIR / "gold_daily_ecosystem_snapshots.parquet")
-    if (DATA_DIR / "gold_daily_ecosystem_snapshots.parquet").exists()
-    else pl.DataFrame()
-)
 manifest = (
     json.loads((DATA_DIR / "gold_manifest.json").read_text(encoding="utf-8"))
     if (DATA_DIR / "gold_manifest.json").exists()
@@ -204,6 +189,18 @@ def query_sql(sql: str) -> pl.DataFrame:
         cols = [d[0] for d in cur.description]
         rows = cur.fetchall()
     return pl.DataFrame(rows, schema=cols, orient="row") if rows else pl.DataFrame(schema=cols)
+
+
+def render_section(num: str, title: str, subtitle: str, accent: str = "#0f766e") -> None:
+    display(
+        HTML(
+            f"<div style='font-family:Inter,-apple-system,system-ui,sans-serif;margin:18px 0 10px 0;"
+            f"padding:10px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-left:4px solid {accent};border-radius:10px;'>"
+            f"<div style='font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:0.06em;color:{accent};'>Module {html.escape(num)}</div>"
+            f"<div style='font-size:16px;font-weight:800;color:#0f172a;margin-top:2px;'>{html.escape(title)}</div>"
+            f"<div style='font-size:12.5px;color:#475569;margin-top:2px;'>{html.escape(subtitle)}</div></div>"
+        )
+    )
 
 
 def render_table(df: pl.DataFrame, title: str, subtitle: str = "", link_col: str = "full_name") -> None:
@@ -254,16 +251,57 @@ print(
     f"Gold repos: {gold_df.height:,} | Listings: {listings_df.height:,} | "
     f"Gap repos: {gap_df.height:,} | Topics: {topics_df.height:,} | READMEs: {readmes_df.height:,}"
 )
-""",
+"""
+
+ATTRIBUTION_SNIPPET = """
+display(HTML(
+    "<div style='font-family:system-ui;margin-top:12px;padding:10px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;font-size:12px;color:#64748b;'>"
+    "<b>Attribution:</b> Dataset includes records from <a href='https://glama.ai/mcp/reference' target='_blank' style='color:#0f766e;font-weight:600;'>Glama</a> "
+    "(canonical <code>glama_url</code> preserved) and the <a href='https://mcptoplist.com' target='_blank' style='color:#0f766e;font-weight:600;'>mcptoplist.com</a> "
+    "MCP Ecosystem Dataset (CC BY 4.0, PulseMCP index).</div>"
+))
+"""
+
+
+# =============================================================================
+# NOTEBOOK 1: Ecosystem EDA, Statistical Tests & Discovery Atlas (Fast CPU)
+# =============================================================================
+NB1_CELLS = [
+    md_cell(
+        _hero_html(
+            part_label="Part 1 of 3 · Fast CPU EDA",
+            title="AI Agent Ecosystem — EDA, Statistical Tests &amp; Discovery Atlas",
+            subtitle=(
+                "Fast, zero-ML-install exploratory and statistical atlas of <code>wyattowalsh/agent-resources-db</code>. "
+                "Covers Lorenz/Gini concentration, Zipf power-law scaling, taxonomy sunbursts, Seaborn distributions, "
+                "Mann-Whitney U freshness tests, Hidden Gems, Rising Newcomers, Category Champions, and MCP Powerhouses. "
+                "Continue to <b>Part 2</b> (ML, Networks &amp; Registries) and <b>Part 3</b> (OSS Semantic &amp; Omni Embeddings)."
+            ),
+            accent="#14b8a6",
+            pills=[
+                ("Plotly · Seaborn · Matplotlib", "rgba(56,189,248,0.18)", "rgba(125,211,252,0.4)", "#bae6fd"),
+                ("SciPy · Polars · SQLite Views", "rgba(167,139,250,0.2)", "rgba(196,181,253,0.4)", "#ddd6fe"),
+                ("~15s CPU Runtime", "rgba(16,185,129,0.2)", "rgba(110,231,183,0.4)", "#a7f3d0"),
+            ],
+            cards=[
+                ("Modules 1–3 · Structure &amp; Inequality", "KPIs, Lorenz/Gini curve, Zipf fit, Sunburst, Violin &amp; Boxen plots", "#0f766e"),
+                ("Module 4 · Statistical Inference", "Spearman rank correlation matrix &amp; Official vs. Community ECDF + MWU", "#0284c7"),
+                ("Modules 5–7 · Discovery Views", "Hidden Gems, Rising Newcomers (&le;180d), Champions &amp; MCP Powerhouses", "#7c3aed"),
+            ],
+        )
     ),
+    code_cell("1. Environment Setup, Unified Atlas Theme & Zero-Friction Dataset Loader", SHARED_SETUP_BODY),
     code_cell(
         "2. Executive KPI Scorecard, Lorenz Inequality Curve & Zipf Power-Law Fit (Matplotlib + SciPy)",
         """
+render_section("02", "Ecosystem Scale, Star Inequality & Power-Law Scaling", "Lorenz/Gini concentration and log-log Zipf rank-size regression", "#0f766e")
+
+_trapz = getattr(np, "trapezoid", getattr(np, "trapz", None))
 stars_arr = np.sort(gold_df["stars"].to_numpy().astype(np.float64))
 n = stars_arr.size
 cum_pop = np.linspace(0.0, 1.0, n + 1)
 cum_stars = np.concatenate(([0.0], np.cumsum(stars_arr) / max(np.sum(stars_arr), 1.0)))
-gini = float(1.0 - 2.0 * np.trapezoid(cum_stars, cum_pop)) if n else 0.0
+gini = float(1.0 - 2.0 * _trapz(cum_stars, cum_pop)) if (n and _trapz is not None) else 0.0
 top1_share = float(np.sum(stars_arr[int(n * 0.99):]) / max(np.sum(stars_arr), 1.0)) * 100.0
 top10_share = float(np.sum(stars_arr[int(n * 0.90):]) / max(np.sum(stars_arr), 1.0)) * 100.0
 active_90d = int(gold_df.filter(pl.col("is_active_90d")).height)
@@ -285,7 +323,6 @@ kpi_html = "".join(
 )
 display(HTML(f"<div style='font-family:system-ui,sans-serif;display:flex;flex-wrap:wrap;gap:10px;margin:8px 0;'>{kpi_html}</div>"))
 
-# 2-panel Matplotlib publication figure: Lorenz Curve + Log-Log Zipf Power-Law
 fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13.5, 4.8))
 ax1.plot(cum_pop * 100, cum_stars * 100, color="#0f766e", lw=2.5, label=f"Observed (Gini = {gini:.3f})")
 ax1.plot([0, 100], [0, 100], "--", color="#94a3b8", lw=1.4, label="Perfect Equality")
@@ -314,7 +351,8 @@ plt.show()
     code_cell(
         "3. Taxonomy Distribution — Interactive Sunburst (Plotly) & Star Velocity Distributions (Seaborn)",
         """
-cat_df = query_sql("SELECT * FROM v_category_summary")
+render_section("03", "Taxonomy Hierarchy & Category Star/Velocity Distributions", "Plotly Sunburst paired with Seaborn Violin + Boxen plots", "#0284c7")
+
 sun_df = (
     gold_df.with_columns(
         pl.when(pl.col("language") == "").then(pl.lit("Other")).otherwise(pl.col("language")).alias("lang_clean")
@@ -335,7 +373,6 @@ if sun_df.height > 0:
     fig_sun.update_layout(height=520, margin={"t": 50, "l": 10, "r": 10, "b": 10})
     fig_sun.show()
 
-# Seaborn Violin + Boxen distribution of log10(stars) & log10(stars_per_day) by category
 g_pd = gold_df.select(["primary_category", "stars", "stars_per_day", "has_official_listing"]).to_pandas()
 g_pd["log10_stars"] = np.log10(np.maximum(g_pd["stars"], 1))
 g_pd["log10_vel"] = np.log10(np.maximum(g_pd["stars_per_day"], 0.01))
@@ -359,6 +396,8 @@ plt.show()
     code_cell(
         "4. Spearman Correlation Matrix & Official vs. Community Hypothesis Tests (Seaborn + SciPy)",
         """
+render_section("04", "Metric Correlations & Official vs. Community Freshness Inference", "Spearman rank correlation heatmap and Mann-Whitney U ECDF test", "#7c3aed")
+
 num_cols = [
     "stars", "forks", "stars_per_day", "fork_ratio", "days_since_push",
     "registry_source_count", "total_downloads", "total_tools", "readme_chars", "ecosystem_score",
@@ -374,18 +413,28 @@ sns.heatmap(
 )
 ax1.set_title("Spearman Rank Correlation Matrix (Gold Mart Metrics)")
 
-# Maintenance Freshness Survival Curve (ECDF): Official-Listed vs. Community-Only
 fresh_pd = gold_df.filter(pl.col("days_since_push") >= 0).select(["days_since_push", "has_official_listing", "stars_per_day"]).to_pandas()
-off_days = fresh_pd.loc[fresh_pd["has_official_listing"], "days_since_push"].to_numpy()
-com_days = fresh_pd.loc[~fresh_pd["has_official_listing"], "days_since_push"].to_numpy()
+fresh_pd["listing_tier"] = np.where(fresh_pd["has_official_listing"], "Official", "Community")
+off_days = fresh_pd.loc[fresh_pd["listing_tier"] == "Official", "days_since_push"].to_numpy()
+com_days = fresh_pd.loc[fresh_pd["listing_tier"] == "Community", "days_since_push"].to_numpy()
 if off_days.size >= 5 and com_days.size >= 5:
-    u_stat, p_val = stats.mannwhitneyu(off_days, com_days, alternative="two-sided")
-    sns.ecdfplot(data=fresh_pd[fresh_pd["days_since_push"] <= 365], x="days_since_push", hue="has_official_listing", palette={True: "#7c3aed", False: "#0f766e"}, lw=2.3, ax=ax2)
-    ax2.axvline(90, color="#dc2626", ls="--", lw=1.4, label="90-day active threshold")
+    _, p_val = stats.mannwhitneyu(off_days, com_days, alternative="two-sided")
+    sns.ecdfplot(
+        data=fresh_pd[fresh_pd["days_since_push"] <= 365],
+        x="days_since_push",
+        hue="listing_tier",
+        hue_order=["Community", "Official"],
+        palette={"Community": "#0f766e", "Official": "#7c3aed"},
+        lw=2.3,
+        ax=ax2,
+    )
+    ax2.axvline(90, color="#dc2626", ls="--", lw=1.4, label="90d active cutoff")
     ax2.set_title(f"Freshness ECDF: Official vs. Community (MWU p={p_val:.2e})")
     ax2.set_xlabel("Days Since Last Push (<=365d)")
     ax2.set_ylabel("Cumulative Share of Repos")
-    ax2.legend(title="Official Listed", labels=["Community", "Official", "90d cutoff"])
+    leg = ax2.get_legend()
+    if leg is not None:
+        leg.set_title("Listing Tier")
 
 plt.tight_layout()
 plt.show()
@@ -394,6 +443,8 @@ plt.show()
     code_cell(
         "5. Hidden Gems Discovery Map (Plotly Interactive Scatter + Top-20 Table)",
         """
+render_section("05", "Hidden Gems Discovery Explorer", "Active licensed mid-size repos (50–5,000 ★) with strong velocity, fork ratio & registry validation", "#059669")
+
 gems_df = query_sql("SELECT * FROM v_hidden_gems LIMIT 60")
 if gems_df.height > 0:
     fig = px.scatter(
@@ -419,8 +470,10 @@ render_table(
 """,
     ),
     code_cell(
-        "6. Breakout Newcomers (<=180 Days Old · v_rising_stars) & Category Champions (v_category_champions)",
+        "6. Breakout Newcomers (<=180 Days · v_rising_stars) & Category Champions (v_category_champions)",
         """
+render_section("06", "Breakout Newcomers & Category Champions", "Fastest-rising repos <=180d old alongside Top-3 champions in every taxonomy bucket", "#d97706")
+
 rising_df = query_sql("SELECT * FROM v_rising_stars LIMIT 40")
 if rising_df.height > 0:
     fig = px.scatter(
@@ -454,6 +507,8 @@ render_table(
     code_cell(
         "7. MCP Server Powerhouses & Package Distribution Ecosystems (v_mcp_powerhouses)",
         """
+render_section("07", "MCP Server Powerhouses & Package Distribution", "Introspected MCP tool depth, remote endpoints & package registries", "#4f46e5")
+
 mcp_df = query_sql("SELECT * FROM v_mcp_powerhouses LIMIT 40")
 if mcp_df.height > 0:
     fig_mcp = px.scatter(
@@ -493,11 +548,58 @@ if listings_df.height > 0 and "package_registry" in listings_df.columns:
         )
         fig_pkg.update_layout(showlegend=False, height=360)
         fig_pkg.show()
+"""
+        + ATTRIBUTION_SNIPPET,
+    ),
+]
+
+
+# =============================================================================
+# NOTEBOOK 2: ML Archetypes, Registry Topology, Topic Networks & NLP Mining
+# =============================================================================
+NB2_CELLS = [
+    md_cell(
+        _hero_html(
+            part_label="Part 2 of 3 · ML, Networks & Governance",
+            title="AI Agent Ecosystem — ML Archetypes, Registry Overlap, Topic Networks &amp; NLP",
+            subtitle=(
+                "Structural machine learning, graph theory, and lexical mining on <code>wyattowalsh/agent-resources-db</code>. "
+                "Features Silhouette-tuned K-Means + PCA archetypes, pairwise registry Jaccard heatmaps, NetworkX PageRank "
+                "topic constellations, Language &times; Category governance, 4-stage pruning audits, README tech signals, and TF-IDF bigrams."
+            ),
+            accent="#7c3aed",
+            pills=[
+                ("scikit-learn · NetworkX", "rgba(167,139,250,0.22)", "rgba(196,181,253,0.45)", "#ddd6fe"),
+                ("Plotly · Seaborn · WordCloud", "rgba(56,189,248,0.18)", "rgba(125,211,252,0.4)", "#bae6fd"),
+                ("~25s CPU Runtime", "rgba(251,191,36,0.2)", "rgba(253,224,71,0.4)", "#fef08a"),
+            ],
+            cards=[
+                ("Module 2 · Silhouette-Tuned ML", "Automatic k-selection (Silhouette curve) + PCA 2D archetype explorer", "#7c3aed"),
+                ("Modules 3–4 · Registries &amp; Graphs", "8-directory Jaccard overlap matrix &amp; NetworkX PageRank topic graph", "#0284c7"),
+                ("Modules 5–6 · Governance &amp; NLP", "Language/License matrices, longitudinal trend, pruning audit &amp; TF-IDF", "#0f766e"),
+            ],
+        )
+    ),
+    code_cell(
+        "1. Environment Setup, Unified Atlas Theme & Dataset Loader",
+        SHARED_SETUP_BODY
+        + """
+from collections import Counter
+from itertools import combinations
+
+import networkx as nx
+from sklearn.cluster import KMeans
+from sklearn.decomposition import PCA
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.metrics import silhouette_score
+from sklearn.preprocessing import StandardScaler
 """,
     ),
     code_cell(
-        "8. Unsupervised Ecosystem Archetype Clustering (scikit-learn StandardScaler + PCA + K-Means + Plotly)",
+        "2. Silhouette-Tuned Unsupervised Ecosystem Archetypes (scikit-learn PCA + K-Means + Plotly)",
         """
+render_section("02", "Unsupervised Ecosystem Archetypes (Silhouette-Tuned K-Means + PCA)", "Selects optimal cluster count k via Silhouette score on log-scaled Gold metrics", "#7c3aed")
+
 feat_cols = ["stars", "forks", "stars_per_day", "fork_ratio", "registry_source_count", "total_downloads", "total_tools", "ecosystem_score"]
 ml_pd = gold_df.select(["full_name", "primary_category", "language", *feat_cols]).to_pandas().fillna(0.0)
 if len(ml_pd) >= 15:
@@ -505,10 +607,35 @@ if len(ml_pd) >= 15:
     for log_c in ("stars", "forks", "stars_per_day", "total_downloads", "total_tools"):
         X[log_c] = np.log1p(np.maximum(X[log_c].to_numpy(), 0.0))
     X_scaled = StandardScaler().fit_transform(X)
+
+    # Evaluate Silhouette score across k = 3..6 (subsampled to 2,000 rows for fast CPU diagnostics)
+    max_k = min(6, max(3, len(ml_pd) // 10))
+    k_candidates = list(range(3, max_k + 1))
+    sil_sample_n = min(len(X_scaled), 2000)
+    sil_scores = []
+    for cand_k in k_candidates:
+        km_c = KMeans(n_clusters=cand_k, n_init=10, random_state=42)
+        lbls = km_c.fit_predict(X_scaled)
+        sil_scores.append(float(silhouette_score(X_scaled, lbls, sample_size=sil_sample_n, random_state=42)))
+
+    best_idx = int(np.argmax(sil_scores))
+    best_k = k_candidates[best_idx]
+    best_sil = sil_scores[best_idx]
+
+    fig_sil, ax_sil = plt.subplots(figsize=(7.5, 3.3))
+    ax_sil.plot(k_candidates, sil_scores, marker="o", lw=2.3, color="#7c3aed")
+    ax_sil.scatter([best_k], [best_sil], color="#0f766e", s=110, zorder=5, label=f"Selected k={best_k} (Silhouette={best_sil:.3f})")
+    ax_sil.set_title("K-Means Cluster Selection — Silhouette Score Diagnostic")
+    ax_sil.set_xlabel("Number of Clusters (k)")
+    ax_sil.set_ylabel("Mean Silhouette Score")
+    ax_sil.set_xticks(k_candidates)
+    ax_sil.legend(frameon=True)
+    plt.tight_layout()
+    plt.show()
+
     pca = PCA(n_components=2, random_state=42)
     coords = pca.fit_transform(X_scaled)
-    k = min(5, max(2, len(ml_pd) // 25))
-    km = KMeans(n_clusters=k, n_init=10, random_state=42)
+    km = KMeans(n_clusters=best_k, n_init=10, random_state=42)
     ml_pd["cluster"] = [f"Archetype {c + 1}" for c in km.fit_predict(X_scaled)]
     ml_pd["pc1"], ml_pd["pc2"] = coords[:, 0], coords[:, 1]
 
@@ -521,7 +648,7 @@ if len(ml_pd) >= 15:
         size=np.clip(np.log1p(ml_pd["stars"]), 1.0, 12.0),
         hover_name="full_name",
         hover_data=["primary_category", "stars", "stars_per_day", "registry_source_count", "ecosystem_score"],
-        title=f"Ecosystem Archetypes — PCA + K-Means (k={k}, PC1={var_exp[0]:.1f}%, PC2={var_exp[1]:.1f}% var)",
+        title=f"Ecosystem Archetypes — PCA + K-Means (k={best_k}, Silhouette={best_sil:.3f}, PC1={var_exp[0]:.1f}%, PC2={var_exp[1]:.1f}%)",
         labels={"pc1": f"PC1 ({var_exp[0]:.1f}%)", "pc2": f"PC2 ({var_exp[1]:.1f}%)"},
     )
     fig_pca.update_layout(height=500)
@@ -539,12 +666,14 @@ if len(ml_pd) >= 15:
         .reset_index()
         .sort_values("avg_eco_score", ascending=False)
     )
-    render_table(pl.from_pandas(summary_pd), "Discovered Ecosystem Archetype Centroids", "K-Means clustering on log-scaled Gold metrics", link_col="")
+    render_table(pl.from_pandas(summary_pd), "Discovered Ecosystem Archetype Centroids", f"Silhouette-tuned K-Means (k={best_k}) on log-scaled Gold metrics", link_col="")
 """,
     ),
     code_cell(
-        "9. Multi-Registry Coverage & Pairwise Jaccard Overlap Matrix (Plotly Heatmap)",
+        "3. Multi-Registry Coverage & Pairwise Jaccard Overlap Matrix (Plotly Heatmap)",
         """
+render_section("03", "Multi-Registry Coverage & Pairwise Jaccard Overlap", "Cross-directory overlap across all 8 external MCP, skill & plugin registries", "#0284c7")
+
 src_cov_df = query_sql("SELECT * FROM v_source_coverage")
 render_table(src_cov_df, "External Directory Coverage", "v_source_coverage · All 8 external MCP, skill & plugin registries", link_col="")
 
@@ -574,8 +703,10 @@ if listings_df.height > 0:
 """,
     ),
     code_cell(
-        "10. GitHub Topic Co-Occurrence Constellation Network (NetworkX + Matplotlib)",
+        "4. GitHub Topic Co-Occurrence Constellation Network (NetworkX + Matplotlib)",
         """
+render_section("04", "GitHub Topic Co-Occurrence Constellation Network", "Weighted topic graph across top 1,500 repos sized by PageRank centrality", "#0f766e")
+
 if "topics_json" in gold_df.columns:
     edge_counts: Counter[tuple[str, str]] = Counter()
     node_counts: Counter[str] = Counter()
@@ -614,8 +745,10 @@ if "topics_json" in gold_df.columns:
 """,
     ),
     code_cell(
-        "11. Language × Category Matrix, License Economics & Longitudinal Snapshots",
+        "5. Language × Category Matrix, License Economics, Longitudinal Snapshots & Gap Queue",
         """
+render_section("05", "Language × Category Governance, Licenses & Backfill Queue", "Seaborn concentration heatmap, SPDX license mix, daily snapshots & registry gap queue", "#d97706")
+
 top_langs = (
     gold_df.filter(pl.col("language") != "").group_by("language").len().sort("len", descending=True).head(8)["language"].to_list()
 )
@@ -624,21 +757,25 @@ if top_langs:
         gold_df.filter(pl.col("language").is_in(top_langs))
         .group_by(["primary_category", "language"]).len()
         .pivot(on="language", index="primary_category", values="len").fill_null(0)
-        .to_pandas().set_index("primary_category")
+        .to_pandas().set_index("primary_category").astype(int)
+    )
+    lic_pd = (
+        gold_df.filter((pl.col("license_spdx") != "") & (pl.col("license_spdx") != "NOASSERTION"))
+        .group_by("license_spdx").len().sort("len", descending=True).head(10).to_pandas()
     )
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14.5, 5.0), gridspec_kw={"width_ratios": [1.3, 1.0]})
     sns.heatmap(ct, annot=True, fmt="d", cmap="YlGnBu", linewidths=0.4, ax=ax1)
     ax1.set_title("Language × Category Concentration (Seaborn Heatmap)")
     ax1.set_ylabel("")
 
-    lic_pd = (
-        gold_df.filter((pl.col("license_spdx") != "") & (pl.col("license_spdx") != "NOASSERTION"))
-        .group_by("license_spdx").len().sort("len", descending=True).head(10).to_pandas()
-    )
-    sns.barplot(data=lic_pd, y="license_spdx", x="len", palette="magma", hue="license_spdx", legend=False, ax=ax2)
-    ax2.set_title("Top 10 Open-Source Licenses (SPDX)")
-    ax2.set_xlabel("Repositories")
-    ax2.set_ylabel("")
+    if len(lic_pd) > 0:
+        sns.barplot(data=lic_pd, y="license_spdx", x="len", palette="magma", hue="license_spdx", legend=False, ax=ax2)
+        ax2.set_title("Top 10 Open-Source Licenses (SPDX)")
+        ax2.set_xlabel("Repositories")
+        ax2.set_ylabel("")
+    else:
+        ax2.text(0.5, 0.5, "No recognized SPDX licenses in snapshot", ha="center", va="center", color="#64748b")
+        ax2.axis("off")
     plt.tight_layout()
     plt.show()
 
@@ -670,8 +807,10 @@ if gap_df.height > 0:
 """,
     ),
     code_cell(
-        "12. Topic Pruning Governance, README Technology Signals & TF-IDF Bigram / WordCloud Mining",
+        "6. Topic Pruning Governance, README Technology Signals & TF-IDF Bigram / WordCloud Mining",
         """
+render_section("06", "4-Stage Topic Pruning, README Stack Signals & TF-IDF Bigrams", "Topic governance funnel, regex tech-stack mining & lexical bigram salience", "#059669")
+
 if topics_df.height > 0:
     gov_df = (
         topics_df.with_columns(
@@ -711,7 +850,6 @@ if readmes_df.height > 0 and "readme_text" in readmes_df.columns:
     fig_sig.update_layout(yaxis={"categoryorder": "total ascending"}, showlegend=False, height=420)
     fig_sig.show()
 
-# TF-IDF Distinctive Bigram Mining on Repo Descriptions + Optional WordCloud
 desc_corpus = [d for d in gold_df["description"].fill_null("").to_list() if len(d.strip()) > 15]
 if len(desc_corpus) >= 10:
     vec = TfidfVectorizer(ngram_range=(2, 2), stop_words="english", min_df=3, max_features=40)
@@ -742,26 +880,59 @@ if len(desc_corpus) >= 10:
         ax2.set_xlabel("Mean TF-IDF Weight")
     plt.tight_layout()
     plt.show()
+"""
+        + ATTRIBUTION_SNIPPET,
+    ),
+]
 
+
+# =============================================================================
+# NOTEBOOK 3: OSS Semantic & Omni-Modal Embeddings Atlas, Vector Search & Radar
+# =============================================================================
+NB3_CELLS = [
+    md_cell(
+        _hero_html(
+            part_label="Part 3 of 3 · OSS Semantic & Omni Embeddings",
+            title="AI Agent Ecosystem — OSS Semantic &amp; Omni-Modal Embeddings Atlas",
+            subtitle=(
+                "Zero-API-key open-weights embedding pipeline on <code>wyattowalsh/agent-resources-db</code>. "
+                "Fuses dense text embeddings (<code>BAAI/bge-small-en-v1.5</code> via SentenceTransformers / FastEmbed ONNX / "
+                "offline LSA-SVD fallback) with README context and Gold telemetry into an interactive UMAP/t-SNE atlas, "
+                "intra- vs. inter-category cosine diagnostics, semantic search, competitor radar, and opt-in CLIP/SigLIP vision retrieval."
+            ),
+            accent="#db2777",
+            pills=[
+                ("BGE / FastEmbed / LSA Fallback", "rgba(244,114,182,0.22)", "rgba(249,168,212,0.45)", "#fbcfe8"),
+                ("UMAP / t-SNE · Cosine Search", "rgba(56,189,248,0.18)", "rgba(125,211,252,0.4)", "#bae6fd"),
+                ("Opt-in CLIP / SigLIP Vision", "rgba(167,139,250,0.2)", "rgba(196,181,253,0.4)", "#ddd6fe"),
+            ],
+            cards=[
+                ("Module 2 · Omni-Signal Encoder", "Text + README + Registry metadata fused with log-scaled telemetry (0 API keys)", "#db2777"),
+                ("Module 3 · UMAP Atlas &amp; Separability", "2D Plotly atlas, KDE density contours, centroid heatmap &amp; intra/inter cosine audit", "#7c3aed"),
+                ("Module 4 · Search, Radar &amp; CLIP", "Semantic vs. Omni rank-correlation, competitor radar, CLIP hook &amp; Parquet export", "#0f766e"),
+            ],
+        )
+    ),
+    code_cell(
+        "1. Environment Setup, Unified Atlas Theme & Dataset Loader",
+        SHARED_SETUP_BODY
+        + """
+from sklearn.decomposition import PCA, TruncatedSVD
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.manifold import TSNE
+from sklearn.preprocessing import StandardScaler, normalize
 """,
     ),
     code_cell(
-        "13. OSS Semantic & Omni-Signal Embeddings — 2D UMAP/t-SNE Atlas & Taxonomy Alignment (Zero API Keys)",
+        "2. Zero-API-Key OSS Semantic & Omni-Signal Embeddings (BGE / FastEmbed / Offline LSA)",
         """
-# Open-source, zero-API-key embedding pipeline with automatic GPU/CPU & offline fallback:
-#   1) sentence-transformers (default: BAAI/bge-small-en-v1.5, Apache-2.0, 384-d)
-#      Swap to 'nomic-ai/nomic-embed-text-v1.5', 'BAAI/bge-m3', or multimodal 'clip-ViT-B-32' anytime.
-#   2) fastembed (ONNX Runtime, zero-PyTorch)
-#   3) scikit-learn TF-IDF + TruncatedSVD LSA (100% offline deterministic fallback)
-from sklearn.decomposition import TruncatedSVD
-from sklearn.manifold import TSNE
-from sklearn.preprocessing import normalize
+render_section("02", "OSS Semantic & Omni-Signal Vector Encoding", "Automatic GPU/CPU SentenceTransformers → FastEmbed ONNX → deterministic LSA-SVD fallback", "#db2777")
 
 EMBEDDING_MODEL = "BAAI/bge-small-en-v1.5"  # Free OSS Apache-2.0 dense semantic encoder
 MAX_EMBED_REPOS = 1500  # Increase to gold_df.height on Kaggle GPU (T4/P100)
 SEMANTIC_WEIGHT = 0.85  # Omni-signal blend: 85% dense text semantics + 15% ecosystem telemetry
 
-# Join cached README snippets for richer omni-context embeddings
+# Join cached README snippets by primary key (silver_repo_readmes.repo_id == gold_agent_repo_mart.id)
 readme_map = (
     dict(zip(readmes_df["repo_id"].to_list(), readmes_df["readme_text"].fill_null("").to_list(), strict=False))
     if readmes_df.height > 0 and {"repo_id", "readme_text"} <= set(readmes_df.columns)
@@ -775,18 +946,21 @@ def _build_omni_doc(row: dict) -> str:
         topics = ", ".join(json.loads(row.get("topics_json") or "[]")[:10])
     except Exception:
         topics = ""
-    readme_snip = re.sub(r"\\s+", " ", str(readme_map.get(row.get("repo_id"), "")))[:600]
+    raw_sources = row.get("sources") or []
+    sources_str = ", ".join(str(s) for s in raw_sources) if isinstance(raw_sources, list) else str(raw_sources)
+    readme_snip = re.sub(r"\\s+", " ", str(readme_map.get(row.get("id"), "")))[:600]
     parts = [
         f"{row['full_name']} ({row['primary_category']}, {row.get('language') or 'multi-lang'})",
         str(row.get("description") or ""),
         f"Topics: {topics}" if topics else "",
-        f"Registries: {row.get('registry_sources') or 'github'} | Tools: {row.get('total_tools', 0)}",
+        f"Registries: {sources_str or 'github'} | Tools: {row.get('total_tools', 0)}",
         f"README: {readme_snip}" if readme_snip else "",
     ]
     return " | ".join(p for p in parts if p)
 
 
 omni_docs = [_build_omni_doc(r) for r in embed_df.iter_rows(named=True)]
+readmes_joined = sum(1 for r in embed_df["id"].to_list() if r in readme_map)
 embed_backend = "Offline TF-IDF + TruncatedSVD (LSA)"
 raw_text_vecs = None
 _st_model = None
@@ -807,8 +981,7 @@ except Exception:
         from fastembed import TextEmbedding
 
         _fe_model = TextEmbedding(model_name=EMBEDDING_MODEL)
-        raw_text_vecs = np.vstack(list(_fe_model.embed(omni_docs))).astype(np.float32)
-        raw_text_vecs = normalize(raw_text_vecs)
+        raw_text_vecs = normalize(np.vstack(list(_fe_model.embed(omni_docs)))).astype(np.float32)
         embed_backend = f"FastEmbed ONNX ({EMBEDDING_MODEL})"
     except Exception:
         _lsa_vec = TfidfVectorizer(max_features=4000, ngram_range=(1, 2), stop_words="english", sublinear_tf=True)
@@ -819,8 +992,7 @@ except Exception:
 
 # Fuse dense semantic vectors with standardized telemetry into Omni-Signal Embeddings
 num_sig_cols = ["stars", "stars_per_day", "registry_source_count", "total_tools", "ecosystem_score"]
-num_mat = embed_df.select(num_sig_cols).to_numpy().astype(np.float32)
-num_mat = np.nan_to_num(num_mat, nan=0.0)
+num_mat = np.nan_to_num(embed_df.select(num_sig_cols).to_numpy().astype(np.float32), nan=0.0)
 for idx in (0, 1, 3):
     num_mat[:, idx] = np.log1p(np.maximum(num_mat[:, idx], 0.0))
 num_vecs = normalize(StandardScaler().fit_transform(num_mat)).astype(np.float32)
@@ -828,9 +1000,17 @@ omni_vecs = normalize(
     np.hstack([raw_text_vecs * np.sqrt(SEMANTIC_WEIGHT), num_vecs * np.sqrt(1.0 - SEMANTIC_WEIGHT)])
 ).astype(np.float32)
 
-print(f"Embedding backend: {embed_backend} | Text dim={raw_text_vecs.shape[1]} | Omni dim={omni_vecs.shape[1]} | Repos={len(omni_docs):,}")
+print(
+    f"Backend: {embed_backend} | Text dim={raw_text_vecs.shape[1]} | Omni dim={omni_vecs.shape[1]} | "
+    f"Repos={len(omni_docs):,} | READMEs fused={readmes_joined:,}"
+)
+""",
+    ),
+    code_cell(
+        "3. 2D UMAP/t-SNE Semantic Atlas, Separability Audit & Cross-Disciplinary Bridges",
+        """
+render_section("03", "2D Semantic Ecosystem Atlas & Taxonomy Separability Audit", "Interactive UMAP/t-SNE projection, KDE contours, centroid heatmap & intra/inter cosine histogram", "#7c3aed")
 
-# 2D Manifold Projection: UMAP (preferred) -> t-SNE -> PCA fallback
 proj_method = "UMAP"
 if len(omni_docs) >= 15:
     try:
@@ -846,12 +1026,11 @@ else:
     proj_method = "PCA"
     coords_2d = PCA(n_components=2, random_state=42).fit_transform(raw_text_vecs)
 
-sem_pd = embed_df.select(["repo_id", "full_name", "primary_category", "language", "stars", "stars_per_day", "ecosystem_score", "description"]).to_pandas()
+sem_pd = embed_df.select(["id", "full_name", "primary_category", "language", "stars", "stars_per_day", "ecosystem_score", "description"]).to_pandas()
 sem_pd["x"] = coords_2d[:, 0]
 sem_pd["y"] = coords_2d[:, 1]
 sem_pd["desc_short"] = sem_pd["description"].fillna("").str.slice(0, 120)
 
-# 1) Interactive Plotly 2D Semantic Ecosystem Atlas
 fig_atlas = px.scatter(
     sem_pd,
     x="x",
@@ -866,7 +1045,28 @@ fig_atlas = px.scatter(
 fig_atlas.update_layout(height=560)
 fig_atlas.show()
 
-# 2) Seaborn KDE Contour Density + Category Semantic Centroid Similarity Heatmap
+# Intra-Category vs. Inter-Category Pairwise Cosine Similarity Diagnostic
+sample_n = min(len(sem_pd), 500)
+if sample_n >= 10:
+    sub_v = raw_text_vecs[:sample_n]
+    sub_cats = sem_pd["primary_category"].iloc[:sample_n].to_numpy()
+    sim_all = sub_v @ sub_v.T
+    tri_i, tri_j = np.triu_indices(sample_n, k=1)
+    same_mask = sub_cats[tri_i] == sub_cats[tri_j]
+    intra_sims = sim_all[tri_i[same_mask], tri_j[same_mask]]
+    inter_sims = sim_all[tri_i[~same_mask], tri_j[~same_mask]]
+    if intra_sims.size >= 5 and inter_sims.size >= 5:
+        fig_sep, ax_sep = plt.subplots(figsize=(10.5, 3.8))
+        sns.kdeplot(intra_sims, fill=True, alpha=0.35, color="#0f766e", lw=2.2, label=f"Intra-Category (mean={intra_sims.mean():.3f})", ax=ax_sep)
+        sns.kdeplot(inter_sims, fill=True, alpha=0.30, color="#db2777", lw=2.2, label=f"Inter-Category (mean={inter_sims.mean():.3f})", ax=ax_sep)
+        ax_sep.set_title(f"Semantic Taxonomy Separability — Intra vs. Inter-Category Cosine (Δ = +{intra_sims.mean() - inter_sims.mean():.3f})")
+        ax_sep.set_xlabel("Pairwise Cosine Similarity")
+        ax_sep.set_ylabel("Density")
+        ax_sep.legend(frameon=True)
+        plt.tight_layout()
+        plt.show()
+
+# Category Semantic Centroids + KDE Contours + Cross-Disciplinary Semantic Bridges
 cats_sorted = sorted(sem_pd["primary_category"].unique())
 centroids = {}
 for c in cats_sorted:
@@ -898,7 +1098,6 @@ if len(c_names) >= 2:
     plt.tight_layout()
     plt.show()
 
-    # Surface Cross-Disciplinary Semantic Bridges (nearest centroid != rule-based primary_category)
     sims_to_c = raw_text_vecs @ c_mat.T
     nearest_idx = np.argmax(sims_to_c, axis=1)
     sem_pd["nearest_centroid"] = [c_names[i] for i in nearest_idx]
@@ -912,9 +1111,11 @@ if len(c_names) >= 2:
 """,
     ),
     code_cell(
-        "14. Zero-Cost Semantic Search Engine, Competitor/Clone Radar & Omni-Modal (Text + Vision) Hook",
+        "4. Semantic & Omni Search Engine, Rank-Correlation Diagnostic, Competitor Radar & CLIP Vision Hook",
         """
-# 1) Reusable Zero-API-Key Semantic Search Helper
+render_section("04", "Zero-Cost Vector Search, Competitor Radar & Omni-Modal Vision", "Pure Semantic vs. Omni-Ranked retrieval, cross-org clone radar & opt-in CLIP/SigLIP", "#0f766e")
+
+
 def encode_query(text: str) -> np.ndarray:
     if _st_model is not None:
         return _st_model.encode([text], normalize_embeddings=True)[0].astype(np.float32)
@@ -950,13 +1151,23 @@ for q, mode in example_queries:
     lbl = "Omni-Ranked (85% Semantic + 15% Eco Score)" if mode == "omni" else "Pure Semantic Cosine"
     render_table(semantic_search(q, top_k=6, mode=mode), f"Search ({lbl}): '{q}'", f"Top matches via {embed_backend}")
 
-# 2) Direct Competitor / Near-Duplicate Radar (distinct GitHub orgs with highest semantic similarity)
+# Semantic vs. Omni Rank-Correlation Diagnostic on the benchmark query
+if len(sem_pd) >= 10:
+    q_bench = encode_query(example_queries[2][0])
+    s_pure = raw_text_vecs @ q_bench
+    s_omni = SEMANTIC_WEIGHT * s_pure + (1.0 - SEMANTIC_WEIGHT) * np.clip(sem_pd["ecosystem_score"].to_numpy(dtype=np.float32), 0.0, 1.0)
+    rho, _ = stats.spearmanr(s_pure, s_omni)
+    display(HTML(
+        "<div style='font-family:system-ui;padding:10px 14px;background:#f0fdfa;border:1px solid #99f6e4;border-radius:10px;font-size:12.5px;color:#0f766e;margin:8px 0;'>"
+        f"<b>Semantic vs. Omni Rank Correlation (Spearman &rho; = {rho:.3f}):</b> "
+        "Blending 15% Gold ecosystem telemetry preserves topical relevance while promoting battle-tested, actively maintained tools.</div>"
+    ))
+
+# Direct Competitor / Near-Duplicate Radar (distinct GitHub orgs with highest semantic similarity)
 if len(sem_pd) >= 10:
     top_n = min(len(sem_pd), 800)
     sub_vecs = raw_text_vecs[:top_n]
     pair_sim = sub_vecs @ sub_vecs.T
-    np.fill_diagonal(pair_sim, -1.0)
-    # Keep upper triangle only
     pair_sim[np.tril_indices(top_n)] = -1.0
     flat_idx = np.argsort(pair_sim.ravel())[::-1]
     comp_rows = []
@@ -967,7 +1178,7 @@ if len(sem_pd) >= 10:
             break
         r1, r2 = sem_pd.iloc[i], sem_pd.iloc[j]
         if str(r1["full_name"]).split("/")[0].lower() == str(r2["full_name"]).split("/")[0].lower():
-            continue  # Skip same-owner monorepo siblings
+            continue
         comp_rows.append(
             {
                 "repo_a": r1["full_name"],
@@ -988,14 +1199,12 @@ if len(sem_pd) >= 10:
             link_col="repo_a",
         )
 
-# 3) Optional Omni-Modal (Text + Vision) Embeddings Hook (Open-Weights CLIP / SigLIP)
-# Flip ENABLE_OMNI_VISION = True on Kaggle with Internet enabled to project GitHub OpenGraph
-# social preview cards & architecture diagrams into the same shared CLIP/SigLIP vector space.
+# Optional Omni-Modal (Text + Vision) Embeddings Hook (Open-Weights CLIP / SigLIP)
 ENABLE_OMNI_VISION = False
-OMNI_VISION_MODEL = "clip-ViT-B-32"  # Free OSS multimodal text+image encoder (or 'google/siglip-base-patch16-384')
+OMNI_VISION_MODEL = "clip-ViT-B-32"
 if ENABLE_OMNI_VISION:
-    from io import BytesIO
     import urllib.request
+    from io import BytesIO
     from PIL import Image
     from sentence_transformers import SentenceTransformer
 
@@ -1019,33 +1228,41 @@ if ENABLE_OMNI_VISION:
 # Export 2D semantic coordinates & nearest centroids for downstream RAG / vector DB workflows
 out_embed_path = Path("/kaggle/working/repo_embeddings_2d.parquet") if Path("/kaggle/working").exists() else Path("repo_embeddings_2d.parquet")
 try:
-    export_cols = [c for c in ("repo_id", "full_name", "primary_category", "stars", "x", "y", "nearest_centroid", "centroid_sim") if c in sem_pd.columns]
+    export_cols = [c for c in ("id", "full_name", "primary_category", "stars", "x", "y", "nearest_centroid", "centroid_sim") if c in sem_pd.columns]
     pl.from_pandas(sem_pd[export_cols]).write_parquet(out_embed_path)
     print(f"Exported 2D semantic atlas coordinates -> {out_embed_path}")
 except OSError:
     pass
-
-display(HTML(
-    "<div style='font-family:system-ui;margin-top:12px;padding:10px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;font-size:12px;color:#64748b;'>"
-    "<b>Attribution:</b> Dataset includes records from <a href='https://glama.ai/mcp/reference' target='_blank' style='color:#0f766e;font-weight:600;'>Glama</a> "
-    "(canonical <code>glama_url</code> preserved) and the <a href='https://mcptoplist.com' target='_blank' style='color:#0f766e;font-weight:600;'>mcptoplist.com</a> "
-    "MCP Ecosystem Dataset (CC BY 4.0, PulseMCP index).</div>"
-))
-""",
+"""
+        + ATTRIBUTION_SNIPPET,
     ),
 ]
 
-nb = {
-    "nbformat": 4,
-    "nbformat_minor": 0,
-    "metadata": {
-        "colab": {"provenance": [], "toc_visible": True},
-        "kernelspec": {"name": "python3", "display_name": "Python 3"},
-        "language_info": {"name": "python"},
-    },
-    "cells": cells,
-}
 
-OUT.parent.mkdir(parents=True, exist_ok=True)
-OUT.write_text(json.dumps(nb, indent=2), encoding="utf-8")
-print(f"Built & syntax-validated multi-library analytics Kaggle notebook: {OUT} ({len(cells)} cells).")
+NOTEBOOKS: list[tuple[str, list[dict]]] = [
+    ("01-ecosystem-eda-discovery.ipynb", NB1_CELLS),
+    ("02-ml-networks-registries.ipynb", NB2_CELLS),
+    ("03-semantic-omni-embeddings.ipynb", NB3_CELLS),
+]
+
+
+def main() -> None:
+    KAGGLE_DIR.mkdir(parents=True, exist_ok=True)
+    for filename, cells in NOTEBOOKS:
+        nb = {
+            "nbformat": 4,
+            "nbformat_minor": 0,
+            "metadata": {
+                "colab": {"provenance": [], "toc_visible": True},
+                "kernelspec": {"name": "python3", "display_name": "Python 3"},
+                "language_info": {"name": "python"},
+            },
+            "cells": cells,
+        }
+        out_path = KAGGLE_DIR / filename
+        out_path.write_text(json.dumps(nb, indent=2), encoding="utf-8")
+        print(f"Built & syntax-validated modular analytics notebook: {out_path} ({len(cells)} cells).")
+
+
+if __name__ == "__main__":
+    main()

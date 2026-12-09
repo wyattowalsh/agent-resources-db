@@ -588,22 +588,6 @@ def build_gold_marts(
     )
 
     with Session(engine) as session:
-        session.add(
-            BronzePipelineRun(
-                run_id=run_id,
-                runtime=runtime_name,
-                started_at=started,
-                finished_at=finished,
-                duration_s=round((finished - started).total_seconds(), 2),
-                status=run_status,
-                repos_total=int(gold_df.height),
-                listings_total=len(reg_rows),
-                topics_approved=approved_topics_n,
-                readmes_cached=len(rm_full_rows),
-                dq_passed=bool(dq_report["passed"]),
-                notes_json=json.dumps({"source_coverage": dq_report["source_coverage"], "stage_errors": stage_errs}),
-            )
-        )
         session.exec(sa_delete(GoldDailyRepoSnapshot).where(col(GoldDailyRepoSnapshot.snapshot_date) == snapshot_date))
         session.add_all(daily_repo_snaps)
         session.merge(daily_eco_snap)
@@ -671,6 +655,27 @@ def build_gold_marts(
                 left_on="repo_id", right_on="id", how="inner",
             ).sort("ecosystem_score", descending=True).write_parquet(WORK_DIR / "silver_repo_readmes.parquet")
 
+        # Persist BronzePipelineRun after ALL Pandera gates so SQLite telemetry matches gold_manifest.json
+        run_status = "success" if (dq_report["passed"] and not stage_errs) else "partial"
+        with Session(engine) as session:
+            session.add(
+                BronzePipelineRun(
+                    run_id=run_id,
+                    runtime=runtime_name,
+                    started_at=started,
+                    finished_at=finished,
+                    duration_s=round((finished - started).total_seconds(), 2),
+                    status=run_status,
+                    repos_total=int(gold_df.height),
+                    listings_total=len(reg_rows),
+                    topics_approved=approved_topics_n,
+                    readmes_cached=len(rm_full_rows),
+                    dq_passed=bool(dq_report["passed"]),
+                    notes_json=json.dumps({"source_coverage": dq_report["source_coverage"], "stage_errors": stage_errs}),
+                )
+            )
+            session.commit()
+
         list_cols = ["categories", "sources", "listing_types", "glama_urls", "all_listing_urls", "monorepo_subpaths"]
         gold_df.with_columns([pl.col(c).list.join(" | ") for c in list_cols if c in gold_df.columns]).write_csv(
             WORK_DIR / "gold_agent_repo_mart.csv"
@@ -706,7 +711,14 @@ def build_gold_marts(
         export_chartdb_artifacts(db_path=DB_PATH, work_dir=WORK_DIR)
 
     top_langs = dict(gold_df.filter(pl.col("language") != "").group_by("language").len().sort("len", descending=True).head(12).iter_rows())
-    top_lics = dict(gold_df.filter(pl.col("license_spdx") != "").group_by("license_spdx").len().sort("len", descending=True).head(10).iter_rows())
+    top_lics = dict(
+        gold_df.filter((pl.col("license_spdx") != "") & (pl.col("license_spdx") != "NOASSERTION"))
+        .group_by("license_spdx")
+        .len()
+        .sort("len", descending=True)
+        .head(10)
+        .iter_rows()
+    )
     db_mb = round(DB_PATH.stat().st_size / (1024 * 1024), 2) if DB_PATH.exists() else 0.0
 
     artifact_manifest = {
