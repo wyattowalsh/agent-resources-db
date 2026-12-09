@@ -32,11 +32,12 @@ def test_cli_list_plugins_and_exit_codes(capsys: pytest.CaptureFixture[str], mon
         "run_pipeline",
         lambda cfg: (captured_cfgs.append(cfg) or pl.DataFrame({"id": [1]}), {}),
     )
-    assert cli_mod.main(["--skip-github", "--dry-run", "--only-sources", "official_mcp, glama"]) == 0
+    assert cli_mod.main(["--skip-github", "--dry-run", "--only-sources", "official_mcp, glama", "--kaggle-slug", "me/custom-ds"]) == 0
     dry_out = json.loads(capsys.readouterr().out)
     assert dry_out["dry_run"] is True and dry_out["gold_repos"] == 1
     assert captured_cfgs[-1].publish_kaggle_dataset is False
     assert captured_cfgs[-1].only_sources == ["official_mcp", "glama"]
+    assert captured_cfgs[-1].kaggle_dataset_slug == "me/custom-ds"
 
     monkeypatch.setattr(cli_mod, "run_pipeline", lambda cfg: (pl.DataFrame(), {"mcp_registries": "boom"}))
     assert cli_mod.main(["--skip-github"]) == 1

@@ -7,6 +7,7 @@ import sys
 from collections.abc import Sequence
 
 from ._version import __version__
+from .clients import KAGGLE_DATASET_SLUG
 from .models import PipelineConfig
 from .pipeline import run_pipeline
 from .plugins import list_metrics, list_sources, list_taxonomy_rules, load_external_plugins
@@ -23,6 +24,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--force", action="store_true", help="Ignore TTL cache and force refetch")
     parser.add_argument("--only-sources", type=str, default="", help="Comma-separated allowlist of source plugins to run")
     parser.add_argument("--publish-kaggle", action="store_true", help="Publish exported artifacts to Kaggle Dataset via kagglehub")
+    parser.add_argument("--kaggle-slug", type=str, default=KAGGLE_DATASET_SLUG, help="Target Kaggle Dataset slug (<owner>/<dataset>)")
     parser.add_argument("--dry-run", action="store_true", help="Run pipeline without publishing to Kaggle and print DQ summary")
     args = parser.parse_args(argv)
 
@@ -46,6 +48,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         force_refetch=args.force,
         only_sources=only_sources,
         publish_kaggle_dataset=args.publish_kaggle and not args.dry_run,
+        kaggle_dataset_slug=args.kaggle_slug,
     )
     gold_df, stage_errors = run_pipeline(cfg)
     if args.dry_run:

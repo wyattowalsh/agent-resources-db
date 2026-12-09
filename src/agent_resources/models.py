@@ -343,9 +343,9 @@ class GoldDailyEcosystemSnapshot(SQLModel, table=True):
     built_at: datetime = Field(default_factory=utcnow, description="UTC timestamp when this daily snapshot was recorded")
 
 
-def init_and_upgrade_alembic() -> AlembicConfig:
+def init_and_upgrade_alembic(dataset_slug: str = KAGGLE_DATASET_SLUG) -> AlembicConfig:
     ensure_work_dirs()
-    seed_kaggle_input_db()
+    seed_kaggle_input_db(dataset_slug=dataset_slug)
     db_url = f"sqlite:///{DB_PATH}"
     versions_dir = ALEMBIC_DIR / "versions"
     versions_dir.mkdir(parents=True, exist_ok=True)
@@ -427,14 +427,16 @@ def create_analytical_views() -> None:
     """Refresh 9 ready-to-query SQL views (DROP+CREATE prevents stale schemas; indexes live in SQLModel __table_args__)."""
     views = {
         "v_top_agent_repos": """
-            SELECT full_name, primary_category, stars, stars_per_day, fork_ratio, days_since_push,
-                   is_active_90d, language, license_spdx, registry_source_count, has_official_listing,
-                   total_downloads, has_readme, ecosystem_score, discovery_source
+            SELECT full_name, primary_category, stars, stars_per_day, stars_delta_7d, rank_delta_7d,
+                   is_new_7d, fork_ratio, days_since_push, is_active_90d, language, license_spdx,
+                   registry_source_count, has_official_listing, total_downloads, has_readme,
+                   ecosystem_score, discovery_source
             FROM gold_agent_repo_mart
             ORDER BY ecosystem_score DESC, stars DESC""",
         "v_trending_repos": """
-            SELECT full_name, primary_category, stars, stars_per_day, fork_ratio, age_days,
-                   days_since_push, language, registry_source_count, has_official_listing, ecosystem_score
+            SELECT full_name, primary_category, stars, stars_per_day, stars_delta_7d, rank_delta_7d,
+                   is_new_7d, fork_ratio, age_days, days_since_push, language, registry_source_count,
+                   has_official_listing, ecosystem_score
             FROM gold_agent_repo_mart
             WHERE is_active_90d = 1 AND stars >= 50
             ORDER BY stars_per_day DESC, stars DESC""",

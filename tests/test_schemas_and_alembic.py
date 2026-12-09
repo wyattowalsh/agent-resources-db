@@ -124,6 +124,8 @@ def test_pandera_gold_and_topic_schemas() -> None:
                 "has_official_listing": True,
                 "total_downloads": 5000,
                 "ecosystem_score": 0.85,
+                "momentum_window_days": 0,
+                "is_new_7d": False,
             }
         ]
     )

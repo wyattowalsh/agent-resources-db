@@ -111,8 +111,10 @@ def test_full_offline_pipeline_e2e_with_plugins(tmp_path: Path, monkeypatch: pyt
         return "[]"
 
     monkeypatch.setattr(gh_mod, "gh_get", fake_gh_get)
+    monkeypatch.setattr(gh_mod.time, "sleep", lambda _s: None)
     monkeypatch.setattr(reg_mod, "gh_get", fake_gh_get)
     monkeypatch.setattr(reg_mod, "gh_get_raw", fake_gh_get_raw)
+    monkeypatch.setattr(reg_mod.time, "sleep", lambda _s: None)
     monkeypatch.setattr(clients_mod, "GLAMA_API_KEY", "test-key")
     monkeypatch.setattr(clients_mod, "PULSEMCP_API_KEY", "test-pulse-key")
     monkeypatch.setattr(reg_mod, "SKILLS_SH_SEED_QUERIES", ["agent"])
@@ -290,7 +292,7 @@ def test_pipeline_dq_gated_publish_and_only_sources(tmp_path: Path, monkeypatch:
 
     _bind_temp_medallion(tmp_path, monkeypatch)
     monkeypatch.setattr(pipe_mod, "WORK_DIR", tmp_path)
-    monkeypatch.setattr(pipe_mod, "init_and_upgrade_alembic", lambda: None)
+    monkeypatch.setattr(pipe_mod, "init_and_upgrade_alembic", lambda **_kw: None)
     monkeypatch.setattr(pipe_mod, "run_backfill_and_readmes", lambda **kw: None)
 
     # 1. DQ gate failed -> blocks publish & writes publish_receipt.json
@@ -341,4 +343,17 @@ def test_pipeline_dq_gated_publish_and_only_sources(tmp_path: Path, monkeypatch:
     assert errs_ok == {}
     assert len(pub_calls) == 1
     assert all(e == {"official_mcp"} for e in seen_enabled)
+
+    # 3. Unknown source name in only_sources fails fast with ValueError
+    with pytest.raises(ValueError, match="Unknown source plugin"):
+        run_pipeline(PipelineConfig(skip_github=True, only_sources=["nonexistent_typo"]))
+
+    # 4. Missing gold_manifest.json fails closed when publish_only_if_dq_passed=True
+    (tmp_path / "gold_manifest.json").unlink(missing_ok=True)
+    monkeypatch.setattr(pipe_mod, "build_gold_marts", lambda **_kw: pl.DataFrame({"id": [1]}))
+    _, errs_missing = run_pipeline(
+        PipelineConfig(skip_github=True, skip_registries=True, publish_kaggle_dataset=True, publish_only_if_dq_passed=True)
+    )
+    assert "publish_kaggle_dataset" in errs_missing
+
 

@@ -435,8 +435,10 @@ def build_gold_marts(
         ).all()
 
     has_any_prior = len(prior_snaps) > 0
+    earliest_db_date = min((s.snapshot_date for s in prior_snaps), default="")
     has_pre_cutoff = any(s.snapshot_date < cutoff_date for s in prior_snaps)
-    seen_before_cutoff = {s.repo_id for s in prior_snaps if s.snapshot_date < cutoff_date}
+    window_start = cutoff_date if has_pre_cutoff else earliest_db_date
+    seen_at_window_start = {s.repo_id for s in prior_snaps if s.snapshot_date <= window_start} if has_any_prior else set()
     baseline_by_repo: dict[int, GoldDailyRepoSnapshot] = {}
     for snap in prior_snaps:
         if snap.snapshot_date >= cutoff_date:
@@ -457,7 +459,7 @@ def build_gold_marts(
             stars_d7.append(int(row["stars"]) - int(base.stars))
             dl_d7.append(int(row["total_downloads"]) - int(base.total_downloads))
             rank_d7.append(int(base.rank_overall) - rank_idx)
-            new_7d.append(has_pre_cutoff and rid not in seen_before_cutoff)
+            new_7d.append(rid not in seen_at_window_start)
         else:
             mom_win.append(0)
             stars_d7.append(None)
@@ -586,74 +588,75 @@ def build_gold_marts(
         all_repo_snaps = [s.model_dump() for s in session.exec(select(GoldDailyRepoSnapshot)).all()]
         all_eco_snaps = [s.model_dump() for s in session.exec(select(GoldDailyEcosystemSnapshot)).all()]
 
-    gold_df.write_parquet(WORK_DIR / "gold_agent_repo_mart.parquet")
-    gap_mart_df.write_parquet(WORK_DIR / "gold_registry_gap_mart.parquet")
-    if reg_rows:
-        listings_mart_df = (
-            pl.DataFrame(reg_rows)
-            .join(
-                gold_df.select([
-                    pl.col("full_name_lower").alias("_g_key"),
-                    pl.col("stars").alias("repo_stars"),
-                    pl.col("primary_category").alias("repo_primary_category"),
-                    pl.col("ecosystem_score").alias("repo_ecosystem_score"),
-                ]),
-                left_on="github_full_name_lower",
-                right_on="_g_key",
-                how="left",
+    try:
+        gold_df.write_parquet(WORK_DIR / "gold_agent_repo_mart.parquet")
+        gap_mart_df.write_parquet(WORK_DIR / "gold_registry_gap_mart.parquet")
+        if reg_rows:
+            listings_mart_df = (
+                pl.DataFrame(reg_rows)
+                .join(
+                    gold_df.select([
+                        pl.col("full_name_lower").alias("_g_key"),
+                        pl.col("stars").alias("repo_stars"),
+                        pl.col("primary_category").alias("repo_primary_category"),
+                        pl.col("ecosystem_score").alias("repo_ecosystem_score"),
+                    ]),
+                    left_on="github_full_name_lower",
+                    right_on="_g_key",
+                    how="left",
+                )
+                .sort(["is_official", "downloads", "repo_stars"], descending=True, nulls_last=True)
             )
-            .sort(["is_official", "downloads", "repo_stars"], descending=True, nulls_last=True)
+            validate_registry_listings_mart(listings_mart_df)
+            listings_mart_df.write_parquet(WORK_DIR / "gold_registry_listings_mart.parquet")
+        if all_repo_snaps:
+            repo_snaps_df = pl.DataFrame(all_repo_snaps).sort(["snapshot_date", "rank_overall"])
+            validate_daily_repo_snapshots(repo_snaps_df)
+            repo_snaps_df.write_parquet(WORK_DIR / "gold_daily_repo_snapshots.parquet")
+        if all_eco_snaps:
+            eco_snaps_df = pl.DataFrame(all_eco_snaps).sort("snapshot_date")
+            validate_daily_ecosystem_snapshots(eco_snaps_df)
+            eco_snaps_df.write_parquet(WORK_DIR / "gold_daily_ecosystem_snapshots.parquet")
+        if topic_rows:
+            topic_df = pl.DataFrame(topic_rows)
+            try:
+                validate_topic_mart(topic_df)
+            except Exception as exc:
+                logger.warning(f"Topic governance Pandera check warning: {exc}")
+            topic_df.write_parquet(WORK_DIR / "gold_topic_governance_mart.parquet")
+        if rm_full_rows:
+            pl.DataFrame(rm_full_rows).join(
+                gold_df.select(["id", "full_name", "primary_category", "stars", "ecosystem_score"]),
+                left_on="repo_id", right_on="id", how="inner",
+            ).sort("ecosystem_score", descending=True).write_parquet(WORK_DIR / "silver_repo_readmes.parquet")
+
+        list_cols = ["categories", "sources", "listing_types", "glama_urls", "all_listing_urls", "monorepo_subpaths"]
+        gold_df.with_columns([pl.col(c).list.join(" | ") for c in list_cols if c in gold_df.columns]).write_csv(
+            WORK_DIR / "gold_agent_repo_mart.csv"
         )
-        validate_registry_listings_mart(listings_mart_df)
-        listings_mart_df.write_parquet(WORK_DIR / "gold_registry_listings_mart.parquet")
-    if all_repo_snaps:
-        repo_snaps_df = pl.DataFrame(all_repo_snaps).sort(["snapshot_date", "rank_overall"])
-        validate_daily_repo_snapshots(repo_snaps_df)
-        repo_snaps_df.write_parquet(WORK_DIR / "gold_daily_repo_snapshots.parquet")
-    if all_eco_snaps:
-        eco_snaps_df = pl.DataFrame(all_eco_snaps).sort("snapshot_date")
-        validate_daily_ecosystem_snapshots(eco_snaps_df)
-        eco_snaps_df.write_parquet(WORK_DIR / "gold_daily_ecosystem_snapshots.parquet")
-    if topic_rows:
-        topic_df = pl.DataFrame(topic_rows)
-        try:
-            validate_topic_mart(topic_df)
-        except Exception as exc:
-            logger.warning(f"Topic governance Pandera check warning: {exc}")
-        topic_df.write_parquet(WORK_DIR / "gold_topic_governance_mart.parquet")
-    if rm_full_rows:
-        pl.DataFrame(rm_full_rows).join(
-            gold_df.select(["id", "full_name", "primary_category", "stars", "ecosystem_score"]),
-            left_on="repo_id", right_on="id", how="inner",
-        ).sort("ecosystem_score", descending=True).write_parquet(WORK_DIR / "silver_repo_readmes.parquet")
 
-    list_cols = ["categories", "sources", "listing_types", "glama_urls", "all_listing_urls", "monorepo_subpaths"]
-    gold_df.with_columns([pl.col(c).list.join(" | ") for c in list_cols if c in gold_df.columns]).write_csv(
-        WORK_DIR / "gold_agent_repo_mart.csv"
-    )
-
-    # Prepare connected Kaggle Dataset metadata right in WORK_DIR with live stats & quickstart
-    dataset_meta = {
-        "title": "AI Agent Resources DB (GitHub + MCP + Skills Medallion)",
-        "id": KAGGLE_DATASET_SLUG,
-        "licenses": [{"name": "MIT"}],
-        "subtitle": "Daily-updated Medallion SQLite + Parquet catalog of AI agent repos, MCP servers, skills, and plugins.",
-        "description": (
-            f"Continuously refreshed Medallion (Bronze/Silver/Gold) SQLite database and Parquet marts "
-            f"(schema v3.0.0, pkg v{__version__}, snapshot {snapshot_date}) indexing "
-            f"{gold_df.height:,} active GitHub repos, {len(reg_rows):,} external registry listings, "
-            f"and {len(all_eco_snaps)} daily snapshot(s) across Official MCP Registry, Glama.ai, "
-            f"PulseMCP v0.1, Anthropic Official, OpenAI Official, skills.sh, mcp.so, and sickn33/agentic-awesome-skills.\n\n"
-            f"Quickstart (Polars): `pl.read_parquet('gold_agent_repo_mart.parquet')` or "
-            f"`pl.read_parquet('gold_registry_listings_mart.parquet')`.\n"
-            f"Quickstart (SQLite): `SELECT * FROM v_repo_momentum LIMIT 20;` on `agent_resources_medallion.db`.\n\n"
-            f"Attribution: MCP directory data includes records from Glama (https://glama.ai) with canonical glama_url links preserved."
-        ),
-    }
-    (WORK_DIR / "dataset-metadata.json").write_text(json.dumps(dataset_meta, indent=2), encoding="utf-8")
-
-    finalize_sqlite_for_export()
-    close_all_clients()
+        # Prepare connected Kaggle Dataset metadata right in WORK_DIR with live stats & quickstart
+        dataset_meta = {
+            "title": "AI Agent Resources DB (GitHub + MCP + Skills Medallion)",
+            "id": KAGGLE_DATASET_SLUG,
+            "licenses": [{"name": "MIT"}],
+            "subtitle": "Daily-updated Medallion SQLite + Parquet catalog of AI agent repos, MCP servers, skills, and plugins.",
+            "description": (
+                f"Continuously refreshed Medallion (Bronze/Silver/Gold) SQLite database and Parquet marts "
+                f"(schema v3.0.0, pkg v{__version__}, snapshot {snapshot_date}) indexing "
+                f"{gold_df.height:,} active GitHub repos, {len(reg_rows):,} external registry listings, "
+                f"and {len(all_eco_snaps)} daily snapshot(s) across Official MCP Registry, Glama.ai, "
+                f"PulseMCP v0.1, Anthropic Official, OpenAI Official, skills.sh, mcp.so, and sickn33/agentic-awesome-skills.\n\n"
+                f"Quickstart (Polars): `pl.read_parquet('gold_agent_repo_mart.parquet')` or "
+                f"`pl.read_parquet('gold_registry_listings_mart.parquet')`.\n"
+                f"Quickstart (SQLite): `SELECT * FROM v_repo_momentum LIMIT 20;` on `agent_resources_medallion.db`.\n\n"
+                f"Attribution: MCP directory data includes records from Glama (https://glama.ai) with canonical glama_url links preserved."
+            ),
+        }
+        (WORK_DIR / "dataset-metadata.json").write_text(json.dumps(dataset_meta, indent=2), encoding="utf-8")
+    finally:
+        finalize_sqlite_for_export()
+        close_all_clients()
 
     top_langs = dict(gold_df.filter(pl.col("language") != "").group_by("language").len().sort("len", descending=True).head(12).iter_rows())
     top_lics = dict(gold_df.filter(pl.col("license_spdx") != "").group_by("license_spdx").len().sort("len", descending=True).head(10).iter_rows())

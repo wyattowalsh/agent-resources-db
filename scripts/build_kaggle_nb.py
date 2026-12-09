@@ -123,8 +123,8 @@ with sqlite3.connect(DB_PATH) as conn:
 if gold_df.height > 0:
     gold_df.select(
         [
-            "full_name", "primary_category", "stars", "stars_per_day",
-            "fork_ratio", "is_active_90d", "registry_source_count",
+            "full_name", "primary_category", "stars", "stars_delta_7d", "rank_delta_7d",
+            "is_new_7d", "stars_per_day", "is_active_90d", "registry_source_count",
             "has_official_listing", "total_downloads", "has_readme", "ecosystem_score",
         ]
     ).head(25)

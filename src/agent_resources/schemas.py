@@ -27,6 +27,8 @@ class GoldAgentRepoMartSchema(pa.DataFrameModel):
     has_official_listing: bool = pa.Field(description="True if listed in any official Anthropic/OpenAI/MCP/curated catalog")
     total_downloads: int = pa.Field(ge=0, description="Sum of package downloads / skill installs across registries")
     ecosystem_score: float = pa.Field(ge=0.0, le=1.0, description="7-factor composite ranking score in [0, 1]")
+    momentum_window_days: int = pa.Field(ge=0, le=7, description="Observed trailing snapshot window in days (0 on Day 1, up to 7)")
+    is_new_7d: bool = pa.Field(description="True if repository first appeared in daily snapshots within the trailing 7 days")
 
     class Config:  # ty: ignore[incompatible-attribute-override]
         coerce = True

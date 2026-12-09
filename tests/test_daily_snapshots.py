@@ -112,8 +112,14 @@ def test_daily_snapshots_multiday_idempotency_and_momentum(tmp_path: Path, monke
 
     day3 = datetime(2026, 12, 10, 12, 0, 0, tzinfo=UTC)
     monkeypatch.setattr(gold_mod, "utcnow", lambda: day3)
-    build_gold_marts(run_started_at=day3)
+    gold_day3 = build_gold_marts(run_started_at=day3)
+    day3_by_name = {r["full_name"]: r for r in gold_day3.iter_rows(named=True)}
+    assert day3_by_name["acme/gamma-skill"]["is_new_7d"] is True
+    assert day3_by_name["acme/alpha-mcp"]["is_new_7d"] is False
     with sqlite3.connect(db_path) as conn:
         mom_names = {r[0] for r in conn.execute("SELECT full_name FROM v_repo_momentum").fetchall()}
+        top_row = conn.execute("SELECT full_name, stars_delta_7d, rank_delta_7d, is_new_7d FROM v_top_agent_repos WHERE full_name = 'acme/alpha-mcp'").fetchone()
     assert "acme/beta-agent" not in mom_names
+    assert top_row == ("acme/alpha-mcp", 250, 1, 0)
+
 

@@ -608,11 +608,14 @@ KAGGLE_ARTIFACT_FILES: tuple[str, ...] = (
 
 
 def write_publish_receipt(receipt: dict[str, Any], work_dir: Path | None = None) -> Path:
-    """Persist publish telemetry to publish_receipt.json without reopening the finalized SQLite DB."""
+    """Validate via PublishReceipt and persist publish telemetry to publish_receipt.json."""
+    from .models import PublishReceipt
+
+    validated = PublishReceipt.model_validate(receipt).model_dump()
     dst_dir = work_dir or WORK_DIR
     dst_dir.mkdir(parents=True, exist_ok=True)
     path = dst_dir / "publish_receipt.json"
-    path.write_text(json.dumps(receipt, indent=2), encoding="utf-8")
+    path.write_text(json.dumps(validated, indent=2), encoding="utf-8")
     return path
 
 

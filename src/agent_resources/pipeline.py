@@ -17,7 +17,7 @@ from .clients import (
 from .github_ingest import run_backfill_and_readmes, run_github_discovery_and_pruning
 from .gold import build_gold_marts, run_stage
 from .models import PipelineConfig, init_and_upgrade_alembic
-from .plugins import load_external_plugins, run_registered_sources
+from .plugins import SOURCE_REGISTRY, load_external_plugins, run_registered_sources
 
 
 def run_pipeline(config: PipelineConfig | None = None) -> tuple[pl.DataFrame, dict[str, str]]:
@@ -35,7 +35,11 @@ def run_pipeline(config: PipelineConfig | None = None) -> tuple[pl.DataFrame, di
     configure_runtime_logging()
     resolve_runtime_secrets()
     load_external_plugins()
-    init_and_upgrade_alembic()
+    if enabled_sources is not None:
+        unknown = sorted(enabled_sources - set(SOURCE_REGISTRY))
+        if unknown:
+            raise ValueError(f"Unknown source plugin(s) in only_sources: {unknown}. Valid: {sorted(SOURCE_REGISTRY)}")
+    init_and_upgrade_alembic(dataset_slug=cfg.kaggle_dataset_slug)
 
     if not cfg.skip_github:
         run_stage(
@@ -93,7 +97,7 @@ def run_pipeline(config: PipelineConfig | None = None) -> tuple[pl.DataFrame, di
         import json
 
         manifest_path = WORK_DIR / "gold_manifest.json"
-        dq_passed = True
+        dq_passed = False
         if manifest_path.exists():
             dq_passed = bool(json.loads(manifest_path.read_text(encoding="utf-8")).get("data_quality", {}).get("passed", False))
         if cfg.publish_only_if_dq_passed and not dq_passed:

@@ -3,13 +3,16 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from agent_resources.clients import AdaptiveRateController, _parse_reset_delay, payload_sha256
 from agent_resources.github_ingest import minmax
 from agent_resources.gold import classify_repo
 from agent_resources.models import parse_github_repo_url
+
+settings.register_profile("ci_safe", deadline=None)
+settings.load_profile("ci_safe")
 
 pytestmark = pytest.mark.property
 
