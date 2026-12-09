@@ -123,6 +123,8 @@ def test_daily_snapshots_multiday_idempotency_and_momentum(tmp_path: Path, monke
     assert top_row == ("acme/alpha-mcp", 250, 1, 0)
 
     # Verify styled notebook HTML renderers produce valid, escaped output
+    import json
+
     from agent_resources.display import (
         render_dashboard_html,
         render_hero_html,
@@ -130,6 +132,10 @@ def test_daily_snapshots_multiday_idempotency_and_momentum(tmp_path: Path, monke
         render_pipeline_status_html,
     )
 
+    (tmp_path / "publish_receipt.json").write_text(
+        json.dumps({"published": True, "dataset_slug": "wyattowalsh/agent-resources-db"}),
+        encoding="utf-8",
+    )
     assert "Medallion Architecture" in render_hero_html()
     assert "v0.3.0" in render_install_banner_html("0.3.0")
     assert "SUCCESS" in render_pipeline_status_html(gold_day3.height, {})
@@ -138,6 +144,10 @@ def test_daily_snapshots_multiday_idempotency_and_momentum(tmp_path: Path, monke
     assert "Top 10 AI Agent Repositories" in dash
     assert "acme/alpha-mcp" in dash
     assert "NEW" in dash
+    assert "DQ Gates" in dash and "Pandera VALID" in dash
+    assert "Published &rarr; wyattowalsh/agent-resources-db" in dash
+    assert "<svg " in dash and "Total Stars Trajectory" in dash
+    assert "Filter by repository name..." in dash and "Glama" in dash
 
 
 

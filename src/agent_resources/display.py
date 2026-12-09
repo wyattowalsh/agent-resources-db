@@ -4,6 +4,7 @@ from __future__ import annotations
 import html
 import json
 import sqlite3
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -58,6 +59,65 @@ def _section_card(title: str, subtitle: str, body_html: str) -> str:
         f'<h3 style="margin:0;font-size:15px;font-weight:700;color:#0f172a;">{html.escape(title)}</h3>'
         f'<span style="font-size:12px;color:#64748b;">{html.escape(subtitle)}</span></div>'
         f"{body_html}</div>"
+    )
+
+
+def _sparkline_svg(values: list[int], width: int = 240, height: int = 44) -> str:
+    """Render an inline SVG sparkline for multi-day ecosystem time-series values."""
+    if len(values) < 2:
+        return ""
+    lo, hi = min(values), max(values)
+    span = max(hi - lo, 1)
+    pad = 4
+    step_x = (width - 2 * pad) / max(len(values) - 1, 1)
+    pts = [
+        f"{pad + i * step_x:.1f},{height - pad - ((v - lo) / span) * (height - 2 * pad):.1f}"
+        for i, v in enumerate(values)
+    ]
+    poly = " ".join(pts)
+    area = f"{pad:.1f},{height - pad:.1f} {poly} {width - pad:.1f},{height - pad:.1f}"
+    return (
+        f'<svg width="{width}" height="{height}" viewBox="0 0 {width} {height}" '
+        f'style="display:block;overflow:visible;" aria-label="Ecosystem trend sparkline">'
+        f'<polygon points="{area}" fill="rgba(20,184,166,0.16)" />'
+        f'<polyline points="{poly}" fill="none" stroke="#0f766e" stroke-width="2.2" '
+        f'stroke-linecap="round" stroke-linejoin="round" />'
+        f"</svg>"
+    )
+
+
+def _dq_strip_html(dq: dict[str, Any], receipt: dict[str, Any] | None) -> str:
+    """Render a compact horizontal Data Quality gate verification strip."""
+    checks = [
+        (f"{int(dq.get('duplicate_full_name_lower', 0))} Duplicates", int(dq.get("duplicate_full_name_lower", 0)) == 0),
+        (f"{int(dq.get('archived_or_fork_leaks', 0))} Leaks", int(dq.get("archived_or_fork_leaks", 0)) == 0),
+        (f"{int(dq.get('sqlite_fk_violations', 0))} FK Violations", int(dq.get("sqlite_fk_violations", 0)) == 0),
+        (
+            "100% Glama Attribution"
+            if int(dq.get("glama_missing_attribution_url", 0)) == 0
+            else f"{int(dq.get('glama_missing_attribution_url', 0))} Missing Glama URL",
+            int(dq.get("glama_missing_attribution_url", 0)) == 0,
+        ),
+        ("Pandera VALID" if dq.get("pandera_gold_valid") else "Pandera FAILED", bool(dq.get("pandera_gold_valid"))),
+    ]
+    pills = "".join(
+        _pill(f"{'✓' if ok else '✗'} {label}", "#dcfce7" if ok else "#fee2e2", "#166534" if ok else "#991b1b")
+        for label, ok in checks
+    )
+    pub_link = ""
+    if receipt and receipt.get("published") and receipt.get("dataset_slug"):
+        slug = html.escape(str(receipt["dataset_slug"]))
+        pub_link = (
+            f'<a href="https://www.kaggle.com/datasets/{slug}" target="_blank" '
+            f'style="margin-left:auto;background:#0f766e;color:#ffffff;text-decoration:none;'
+            f'padding:3px 10px;border-radius:999px;font-size:11px;font-weight:700;">'
+            f"Published &rarr; {slug}</a>"
+        )
+    return (
+        '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px;'
+        'padding:10px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;">'
+        '<span style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;'
+        f'color:#475569;margin-right:4px;">DQ Gates</span>{pills}{pub_link}</div>'
     )
 
 
@@ -147,11 +207,12 @@ def render_dashboard_html(
     *,
     work_dir: Path | None = None,
     db_path: Path | None = None,
-    top_n: int = 25,
+    top_n: int = 50,
 ) -> str:
     """Render the full interactive HTML Medallion verification dashboard and Top-N leaderboard."""
     wdir = work_dir or WORK_DIR
     dpath = db_path or DB_PATH
+    uid = f"ardb_{uuid.uuid4().hex[:8]}"
     manifest: dict[str, Any] = json.loads((wdir / "gold_manifest.json").read_text(encoding="utf-8"))
     dq = manifest.get("data_quality", {})
     receipt_path = wdir / "publish_receipt.json"
@@ -246,6 +307,16 @@ def render_dashboard_html(
         f'<tbody>{"".join(src_trs)}</tbody></table>'
     )
 
+    star_series = [int(r[6]) for r in reversed(eco_rows)]
+    spark_block = ""
+    if len(star_series) >= 2:
+        spark_block = (
+            '<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;'
+            'gap:10px;padding:8px 12px;margin-bottom:10px;background:#f8fafc;border-radius:8px;border:1px solid #e2e8f0;">'
+            f'<div style="font-size:12px;color:#475569;"><b>Total Stars Trajectory</b> '
+            f"({star_series[0]:,} &rarr; <b>{star_series[-1]:,}</b> across {len(star_series)} days)</div>"
+            f"{_sparkline_svg(star_series)}</div>"
+        )
     eco_trs = [
         f'<tr><td style="{_TD_STYLE}"><b>{html.escape(str(d))}</b></td>'
         f'<td style="{_TD_STYLE};text-align:right;">{rt:,}</td>'
@@ -257,6 +328,7 @@ def render_dashboard_html(
         for d, rt, a90, off, lt, gap, ts in eco_rows
     ]
     eco_tbl = (
+        f"{spark_block}"
         f'<table style="width:100%;border-collapse:collapse;"><thead><tr>'
         f'<th style="{_TH_STYLE}">UTC Date</th><th style="{_TH_STYLE};text-align:right;">Repos</th>'
         f'<th style="{_TH_STYLE};text-align:right;">Active 90d</th><th style="{_TH_STYLE};text-align:right;">Official</th>'
@@ -286,9 +358,13 @@ def render_dashboard_html(
     )
 
     top_trs = []
+    top_cats: list[str] = []
     if gold_df.height > 0:
         for idx, row in enumerate(gold_df.head(top_n).iter_rows(named=True), start=1):
             fn = str(row["full_name"])
+            cat_val = str(row["primary_category"])
+            if cat_val not in top_cats:
+                top_cats.append(cat_val)
             score = float(row["ecosystem_score"])
             score_pct = int(round(score * 100))
             badges = []
@@ -303,22 +379,44 @@ def render_dashboard_html(
                 f'<span style="font-weight:700;font-size:12px;">{score:.3f}</span></div>'
             )
             top_trs.append(
-                f'<tr><td style="{_TD_STYLE};color:#64748b;font-weight:700;">#{idx}</td>'
+                f'<tr data-repo="{html.escape(fn.lower())}" data-cat="{html.escape(cat_val)}">'
+                f'<td style="{_TD_STYLE};color:#64748b;font-weight:700;">#{idx}</td>'
                 f'<td style="{_TD_STYLE}"><a href="https://github.com/{html.escape(fn)}" target="_blank" '
                 f'style="color:#0f172a;font-weight:700;text-decoration:none;">{html.escape(fn)}</a> {" ".join(badges)}</td>'
-                f'<td style="{_TD_STYLE}">{_pill(str(row["primary_category"]), "#f0fdfa", "#0f766e")}</td>'
+                f'<td style="{_TD_STYLE}">{_pill(cat_val, "#f0fdfa", "#0f766e")}</td>'
                 f'<td style="{_TD_STYLE};text-align:right;font-weight:600;">{int(row["stars"]):,}</td>'
                 f'<td style="{_TD_STYLE}">{_delta_pill(row.get("stars_delta_7d"))}</td>'
                 f'<td style="{_TD_STYLE};text-align:right;">{int(row["registry_source_count"])}</td>'
                 f'<td style="{_TD_STYLE};text-align:right;">{int(row["total_downloads"]):,}</td>'
                 f'<td style="{_TD_STYLE}">{score_bar}</td></tr>'
             )
+    cat_opts = "".join(f'<option value="{html.escape(c)}">{html.escape(c)}</option>' for c in sorted(top_cats))
+    filter_bar = (
+        f'<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:10px;">'
+        f'<input id="{uid}_q" type="search" placeholder="Filter by repository name..." '
+        f'style="flex:1 1 200px;padding:6px 10px;border:1px solid #cbd5e1;border-radius:8px;font-size:12.5px;" />'
+        f'<select id="{uid}_c" style="padding:6px 10px;border:1px solid #cbd5e1;border-radius:8px;font-size:12.5px;background:#fff;">'
+        f'<option value="">All categories</option>{cat_opts}</select>'
+        f'<span id="{uid}_n" style="font-size:12px;color:#64748b;font-weight:600;">Showing {len(top_trs)} of {len(top_trs)}</span>'
+        f"</div>"
+    )
+    filter_js = (
+        f"<script>(function(){{"
+        f"const q=document.getElementById('{uid}_q'),c=document.getElementById('{uid}_c'),"
+        f"n=document.getElementById('{uid}_n'),rows=Array.from(document.querySelectorAll('#{uid}_t tbody tr'));"
+        f"function f(){{const qv=(q.value||'').toLowerCase(),cv=c.value;let vis=0;"
+        f"rows.forEach(r=>{{const ok=(!qv||r.dataset.repo.includes(qv))&&(!cv||r.dataset.cat===cv);"
+        f"r.style.display=ok?'':'none';if(ok)vis++;}});n.textContent='Showing '+vis+' of '+rows.length;}}"
+        f"if(q&&c){{q.addEventListener('input',f);c.addEventListener('change',f);}}"
+        f"}})();</script>"
+    )
     top_tbl = (
-        f'<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;"><thead><tr>'
+        f"{filter_bar}"
+        f'<div style="overflow-x:auto;"><table id="{uid}_t" style="width:100%;border-collapse:collapse;"><thead><tr>'
         f'<th style="{_TH_STYLE}">#</th><th style="{_TH_STYLE}">Repository</th><th style="{_TH_STYLE}">Category</th>'
         f'<th style="{_TH_STYLE};text-align:right;">Stars</th><th style="{_TH_STYLE}">7d &Delta;</th>'
         f'<th style="{_TH_STYLE};text-align:right;">Sources</th><th style="{_TH_STYLE};text-align:right;">Downloads</th>'
-        f'<th style="{_TH_STYLE}">Eco Score</th></tr></thead><tbody>{"".join(top_trs)}</tbody></table></div>'
+        f'<th style="{_TH_STYLE}">Eco Score</th></tr></thead><tbody>{"".join(top_trs)}</tbody></table></div>{filter_js}'
     )
 
     health_trs = [
@@ -339,11 +437,20 @@ def render_dashboard_html(
         f'<tbody>{"".join(health_trs)}</tbody></table>'
     )
 
+    footer_html = (
+        '<div style="margin-top:14px;padding:10px 14px;background:#f8fafc;border:1px solid #e2e8f0;'
+        'border-radius:10px;font-size:11.5px;color:#64748b;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;">'
+        '<span>MCP server directory records include data from <a href="https://glama.ai/mcp/reference" target="_blank" '
+        'style="color:#0f766e;font-weight:600;text-decoration:none;">Glama</a> (canonical <code>glama_url</code> preserved).</span>'
+        f'<span>agent-resources-db v{html.escape(str(manifest.get("package_version", "")))} &middot; Schema v{html.escape(str(manifest.get("schema_version", "")))}</span></div>'
+    )
+
     pkg_v = str(manifest.get("package_version", ""))
     art_n = len(manifest.get("artifacts", {}))
     return (
         "<div style=\"font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;\">"
         f'<div style="display:flex;flex-wrap:wrap;gap:10px;">{kpis}</div>'
+        + _dq_strip_html(dq, receipt)
         + _section_card(f"Top {top_n} AI Agent Repositories", "Ranked by 7-factor composite ecosystem_score", top_tbl)
         + '<div style="display:flex;flex-wrap:wrap;gap:14px;">'
         + f'<div style="flex:1.2 1 380px;">{_section_card("Category Distribution", "SQL View: v_category_summary", cat_tbl)}</div>'
@@ -355,5 +462,6 @@ def render_dashboard_html(
         + "</div>"
         + _section_card("Daily Ecosystem Trend (Last 7 Snapshots)", "SQL View: v_daily_ecosystem_trend", eco_tbl)
         + _section_card("Pipeline Health Telemetry", "SQL View: v_pipeline_health", health_tbl)
+        + footer_html
         + "</div>"
     )

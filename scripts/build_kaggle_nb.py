@@ -78,13 +78,13 @@ display(HTML(render_pipeline_status_html(gold_df.height, stage_errors)))
 """,
     ),
     code_cell(
-        "3. Interactive Medallion Verification Dashboard & Top-25 Leaderboard",
+        "3. Interactive Medallion Verification Dashboard & Top-50 Leaderboard",
         """
 from IPython.display import HTML, display
 
 from agent_resources.display import render_dashboard_html
 
-display(HTML(render_dashboard_html(gold_df, top_n=25)))
+display(HTML(render_dashboard_html(gold_df, top_n=50)))
 """,
     ),
 ]
