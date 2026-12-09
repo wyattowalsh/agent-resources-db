@@ -1,0 +1,278 @@
+// DBML 2.0 Schema for agent_resources_medallion (SQLite 3.55.0)
+// Compatible with ChartDB (https://github.com/chartdb/chartdb) & dbdiagram.io (https://dbdiagram.io)
+
+Project agent_resources_medallion {
+  database_type: 'SQLite'
+  Note: '''
+    AI Agent Resources DB — Medallion Lakehouse (Bronze / Silver / Gold).
+    Auto-generated from SQLite + SQLModel metadata with zero manual drift.
+  '''
+}
+
+Table bronze_fetch_log {
+  cache_key varchar [pk, not null, note: 'Deterministic cache key (e.g., gh:topics:mcp:p1 or glama:v1/servers:cursor)']
+  source varchar [not null, note: 'Upstream source system name']
+  endpoint varchar [not null, note: 'API endpoint path queried']
+  http_status integer [not null, note: 'HTTP status code returned (404/410/451 cached to avoid redundant retries)']
+  item_count integer [not null, note: 'Number of items returned on the most recent fetch']
+  incomplete_results boolean [not null, note: 'True if pagination has more pages or GitHub flagged incomplete_results']
+  next_cursor varchar [not null, note: 'Opaque pagination cursor or numeric offset for resumable crawls']
+  etag varchar [not null, note: 'Optional HTTP ETag header for conditional requests']
+  fetched_at datetime [not null, note: 'UTC timestamp of the last fetch used for TTL freshness checks']
+
+  indexes {
+    source [name: 'ix_bronze_fetch_log_source']
+  }
+  Note: 'Resumable cursor, TTL cache, ETag, and HTTP 404 skip ledger across all upstream endpoints.'
+}
+
+Table bronze_pipeline_run {
+  run_id varchar [pk, not null, note: 'Unique pipeline execution identifier (UTC timestamp + random hex suffix)']
+  runtime varchar [not null, note: 'Execution environment (kaggle, colab, or local)']
+  started_at datetime [not null, note: 'UTC timestamp when the pipeline run started']
+  finished_at datetime [note: 'UTC timestamp when the pipeline run completed']
+  duration_s float [not null, note: 'Total end-to-end wall-clock runtime in seconds']
+  status varchar [not null, note: 'Outcome state: running, success, partial, or failed']
+  repos_total integer [not null, note: 'Total active repositories materialized in GoldAgentRepoMart']
+  listings_total integer [not null, note: 'Total normalized listings across all 8 external directories']
+  topics_approved integer [not null, note: 'Total GitHub topics with status=\'keep\' after 4-stage pruning']
+  readmes_cached integer [not null, note: 'Total repository READMEs cached in SilverRepoReadme']
+  dq_passed boolean [not null, note: 'True if all Data Quality Gates and Pandera schemas passed']
+  notes_json varchar [not null, note: 'JSON summary of per-source coverage counts and any isolated stage errors']
+  Note: 'Execution telemetry and health history for unattended scheduled Kaggle runs.'
+}
+
+Table bronze_source_payload {
+  source varchar [pk, not null, note: 'Upstream directory identifier (e.g., glama, pulsemcp, skills_sh)']
+  external_id varchar [pk, not null, note: 'Upstream-native record identifier or slug']
+  endpoint varchar [not null, note: 'Source API path or GitHub catalog path that produced this record']
+  payload_hash varchar [not null, note: 'SHA-256 hex digest of canonical JSON payload for idempotent change detection']
+  raw_json varchar [not null, note: 'Complete raw JSON payload preserved losslessly for replayability']
+  fetched_at datetime [not null, note: 'UTC timestamp when this payload version was last ingested']
+
+  indexes {
+    payload_hash [name: 'ix_bronze_source_payload_payload_hash']
+  }
+  Note: 'Raw, unmodified API/directory payload stored with SHA-256 content hash for change detection.'
+}
+
+Table gold_agent_repo_mart {
+  repo_id integer [pk, not null, note: 'Foreign key to silver_repo.id']
+  full_name varchar [not null, note: 'Case-preserved GitHub owner/repo']
+  primary_category varchar [not null, note: 'Primary auto-classified agentic taxonomy bucket']
+  categories_json varchar [not null, note: 'JSON array of all matched multi-label taxonomy buckets']
+  stars integer [not null, note: 'GitHub stargazers count']
+  stars_per_day float [not null, note: 'Bayesian-damped star velocity: stars / (age_days + 30)']
+  fork_ratio float [not null, note: 'Developer adoption ratio: min(forks / max(stars, 1), 1.0)']
+  age_days float [not null, note: 'Repository age in days since created_at (-1 if unknown)']
+  days_since_push float [not null, note: 'Days elapsed since last Git push (-1 if unknown)']
+  is_active_90d boolean [not null, note: 'True if repository received a push within the last 90 days']
+  language varchar [not null, note: 'Primary programming language']
+  license_spdx varchar [not null, note: 'SPDX license identifier']
+  has_license boolean [not null, note: 'True if repository has a valid non-NOASSERTION SPDX license']
+  has_readme boolean [not null, note: 'True if README markdown is cached in SilverRepoReadme']
+  readme_chars integer [not null, note: 'Untruncated character length of the repository README']
+  registry_source_count integer [not null, note: 'Distinct external directories listing this repository (0-8)']
+  has_official_listing boolean [not null, note: 'True if listed in any official/curated directory']
+  total_listings integer [not null, note: 'Total listings across directories (may exceed source count for monorepos)']
+  total_downloads integer [not null, note: 'Aggregated package downloads / skill installs across all directories']
+  total_tools integer [not null, note: 'Aggregated MCP tools exposed across directory listings']
+  total_remotes integer [not null, note: 'Aggregated remote MCP endpoints declared across directory listings']
+  sources_json varchar [not null, note: 'JSON array of external directory slugs where this repository appears']
+  glama_urls_json varchar [not null, note: 'JSON array of canonical Glama listing URLs for API license attribution']
+  ecosystem_score float [not null, note: 'Composite ranking score in [0, 1] computed from registered Gold metrics']
+  momentum_window_days integer [not null, note: 'Observed trailing snapshot window in days (0 on Day 1, up to 7)']
+  stars_delta_7d integer [note: 'Trailing up-to-7d GitHub star delta (None on Day 1 when no prior snapshot exists)']
+  downloads_delta_7d integer [note: 'Trailing up-to-7d registry download delta (None on Day 1)']
+  rank_delta_7d integer [note: 'Trailing up-to-7d overall rank improvement (positive = moved up; None on Day 1)']
+  is_new_7d boolean [not null, note: 'True if repository first appeared in daily snapshots within the trailing 7 days']
+  custom_metrics_json varchar [not null, note: 'JSON object storing extra custom plugin metric output_column values']
+  discovery_source varchar [not null, note: 'Origin: github_topic or registry_backfill']
+  built_at datetime [not null, note: 'UTC timestamp when this Gold mart snapshot was materialized']
+
+  indexes {
+    ecosystem_score [name: 'ix_gold_agent_repo_mart_ecosystem_score']
+    full_name [name: 'ix_gold_agent_repo_mart_full_name']
+    has_official_listing [name: 'ix_gold_agent_repo_mart_has_official_listing']
+    is_active_90d [name: 'ix_gold_agent_repo_mart_is_active_90d']
+    primary_category [name: 'ix_gold_agent_repo_mart_primary_category']
+    registry_source_count [name: 'ix_gold_agent_repo_mart_registry_source_count']
+    stars [name: 'ix_gold_agent_repo_mart_stars']
+    (primary_category, ecosystem_score) [name: 'ix_gold_cat_score']
+  }
+  Note: 'Analysis-ready denormalized mart: 1 row per active non-fork AI-agent GitHub repository.'
+}
+
+Table gold_daily_ecosystem_snapshot {
+  snapshot_date varchar [pk, not null, note: 'UTC snapshot date in YYYY-MM-DD format']
+  repos_total integer [not null, note: 'Total active non-fork repos in GoldAgentRepoMart']
+  active_90d_repos integer [not null, note: 'Repos pushed within the past 90 days']
+  official_repos integer [not null, note: 'Repos listed in at least one official catalog']
+  readmes_cached integer [not null, note: 'Repos with cached README markdown']
+  listings_total integer [not null, note: 'Total normalized listings across external directories']
+  gap_repos integer [not null, note: 'Registry-only GitHub repos pending Core API backfill']
+  total_stars integer [not null, note: 'Sum of GitHub stars across all Gold repos']
+  total_downloads integer [not null, note: 'Sum of registry downloads/installs across all Gold repos']
+  median_stars float [not null, note: 'Median GitHub stars across all Gold repos']
+  category_counts_json varchar [not null, note: 'JSON map of primary_category to repo count']
+  source_coverage_json varchar [not null, note: 'JSON map of source slug to matched Gold repo count']
+  built_at datetime [not null, note: 'UTC timestamp when this daily snapshot was recorded']
+  Note: 'Daily macro-level ecosystem rollup (1 row per UTC day) tracking overall catalog growth.'
+}
+
+Table gold_daily_repo_snapshot {
+  snapshot_date varchar [pk, not null, note: 'UTC snapshot date in YYYY-MM-DD format']
+  repo_id integer [pk, not null, note: 'Foreign key to silver_repo.id']
+  full_name varchar [not null, note: 'Case-preserved GitHub owner/repo on snapshot_date']
+  primary_category varchar [not null, note: 'Primary taxonomy category on snapshot_date']
+  stars integer [not null, note: 'GitHub stargazers count on snapshot_date']
+  forks integer [not null, note: 'GitHub forks count on snapshot_date']
+  open_issues integer [not null, note: 'GitHub open issues count on snapshot_date']
+  stars_per_day float [not null, note: 'Bayesian-damped star velocity on snapshot_date']
+  is_active_90d boolean [not null, note: 'True if pushed within 90 days of snapshot_date']
+  registry_source_count integer [not null, note: 'Distinct external registries listing the repo on snapshot_date']
+  total_downloads integer [not null, note: 'Aggregated registry downloads/installs on snapshot_date']
+  ecosystem_score float [not null, note: 'Composite ecosystem score in [0, 1] on snapshot_date']
+  rank_overall integer [not null, note: '1-based overall ecosystem_score rank on snapshot_date']
+
+  indexes {
+    full_name [name: 'ix_gold_daily_repo_snapshot_full_name']
+    (repo_id, snapshot_date) [name: 'ix_snap_repo_date']
+  }
+  Note: 'Narrow daily time-series snapshot (1 row per active repo per UTC day; idempotent on same-day re-runs).'
+}
+
+Table silver_registry_listing {
+  source varchar [pk, not null, note: 'Directory source slug (official_mcp, glama, pulsemcp, mcpso, anthropic_official, openai_official, skills_sh, agentic_awesome_skills)']
+  external_id varchar [pk, not null, note: 'Source-unique listing identifier']
+  listing_type varchar [not null, note: 'Normalized entity type: mcp_server, skill, plugin, or connector']
+  name varchar [not null, note: 'Listing slug or package name']
+  title varchar [not null, note: 'Human-readable listing title']
+  version varchar [not null, note: 'Published semantic version if provided by registry']
+  description varchar [not null, note: 'Listing summary description (max 1,000 chars)']
+  canonical_url varchar [not null, note: 'Canonical directory page URL (preserves glama_url for Glama API attribution)']
+  repo_url varchar [not null, note: 'Raw source code repository URL reported by the directory']
+  github_full_name_lower varchar [not null, note: 'Normalized lowercase GitHub owner/repo join key (empty if non-GitHub)']
+  repo_subpath varchar [not null, note: 'Monorepo subdirectory path (e.g., src/filesystem or plugins/figma)']
+  package_registry varchar [not null, note: 'Distribution registry name (e.g., npm, pypi, oci)']
+  package_name varchar [not null, note: 'Installable package identifier']
+  downloads integer [not null, note: 'Reported package download count or skill install count']
+  registry_stars integer [not null, note: 'GitHub stars reported by the external directory']
+  tools_count integer [not null, note: 'Number of MCP tools introspected/exposed by this server']
+  remotes_count integer [not null, note: 'Number of hosted remote MCP endpoints declared']
+  is_official boolean [not null, note: 'True if first-party official or vendor-curated listing']
+  is_deprecated boolean [not null, note: 'True if upstream catalog is marked deprecated (e.g., openai/skills)']
+  attributes_json varchar [not null, note: 'JSON array of normalized directory tags, categories, or manifest paths']
+  updated_at datetime [not null, note: 'UTC timestamp of last ingestion']
+
+  indexes {
+    (source, github_full_name_lower) [name: 'ix_reg_src_repo']
+    github_full_name_lower [name: 'ix_silver_registry_listing_github_full_name_lower']
+    is_official [name: 'ix_silver_registry_listing_is_official']
+    listing_type [name: 'ix_silver_registry_listing_listing_type']
+    name [name: 'ix_silver_registry_listing_name']
+  }
+  Note: 'Unified normalized listing table across all 8 external MCP, skill, and plugin directories.'
+}
+
+Table silver_repo {
+  id integer [pk, not null, note: 'Immutable GitHub numeric repository ID']
+  full_name varchar [not null, note: 'Case-preserved GitHub owner/repo identifier']
+  full_name_lower varchar [not null, note: 'Canonical lowercase owner/repo join key across all registries']
+  description varchar [not null, note: 'Whitespace-normalized GitHub repository description (max 1,000 chars)']
+  stars integer [not null, note: 'GitHub stargazers count']
+  forks integer [not null, note: 'GitHub forks count']
+  open_issues integer [not null, note: 'GitHub open issues and pull requests count']
+  language varchar [not null, note: 'Primary programming language detected by GitHub Linguist']
+  license_spdx varchar [not null, note: 'SPDX license identifier (e.g., MIT, Apache-2.0)']
+  homepage varchar [not null, note: 'Project homepage or documentation URL']
+  url varchar [not null, note: 'Canonical GitHub HTML repository URL']
+  is_archived boolean [not null, note: 'True if repository is archived on GitHub']
+  is_fork boolean [not null, note: 'True if repository is a GitHub fork']
+  created_at varchar [not null, note: 'ISO-8601 UTC repository creation timestamp']
+  pushed_at varchar [not null, note: 'ISO-8601 UTC timestamp of most recent Git push']
+  topics_json varchar [not null, note: 'JSON array of lowercase GitHub topic tags on the repository']
+  discovery_source varchar [not null, note: 'Provenance: github_topic or registry_backfill']
+  updated_at datetime [not null, note: 'UTC timestamp of last metadata refresh']
+
+  indexes {
+    discovery_source [name: 'ix_silver_repo_discovery_source']
+    full_name [name: 'ix_silver_repo_full_name']
+    full_name_lower [unique, name: 'ix_silver_repo_full_name_lower']
+    stars [name: 'ix_silver_repo_stars']
+  }
+  Note: 'Canonical GitHub repository metadata shared across topic harvests and registry backfills.'
+}
+
+Table silver_repo_readme {
+  repo_id integer [pk, not null, note: 'Foreign key to silver_repo.id']
+  readme_sha varchar [not null, note: '16-char SHA-256 prefix of the stored README text for change tracking']
+  readme_chars integer [not null, note: 'True untruncated character length of the upstream README']
+  readme_text varchar [not null, note: 'Raw UTF-8 README markdown (truncated cleanly at 150,000 chars if larger)']
+  fetched_at datetime [not null, note: 'UTC timestamp when README markdown was fetched']
+  Note: 'Vertically partitioned repository README markdown cache (capped at 150 KB per repo).'
+}
+
+Table silver_repo_topic {
+  repo_id integer [pk, not null, note: 'Foreign key to silver_repo.id']
+  topic_name varchar [pk, not null, note: 'Foreign key to silver_topic.name']
+  source varchar [pk, not null, note: 'Discovery edge provenance (seed:<topic>, harvest:<topic>, or registry_backfill)']
+  Note: 'Many-to-many join table linking SilverRepo to SilverTopic with discovery provenance.'
+}
+
+Table silver_topic {
+  name varchar [pk, not null, note: 'Canonical lowercase GitHub topic slug']
+  display_name varchar [not null, note: 'Human-readable GitHub Explore topic display title']
+  featured boolean [not null, note: 'True if marked featured in GitHub Topics index']
+  curated boolean [not null, note: 'True if curated in github/explore']
+  search_score float [not null, note: 'Highest GitHub /search/topics relevance score observed']
+  description varchar [not null, note: 'Short topic description from GitHub Topics index']
+  matched_query varchar [not null, note: 'Seed search query that achieved the highest relevance score']
+  cooccurrence_count integer [not null, note: 'Count of distinct seed-harvested agent repos tagged with this topic']
+  seed_breadth integer [not null, note: 'Count of distinct seed hubs where this topic co-occurred']
+  median_stars float [not null, note: 'Median GitHub star count of co-occurring seed repositories']
+  total_log_stars float [not null, note: 'Sum of log1p(stars) across co-occurring seed repositories']
+  recent_repo_share float [not null, note: 'Fraction of co-occurring repos pushed within the last 180 days']
+  repo_count integer [note: 'Global active non-fork GitHub repository count for this topic']
+  smoothed_precision float [note: 'Bayesian-smoothed agent concentration: cooccurrence / (repo_count + 50)']
+  log_lift float [note: 'Log-lift concentration proxy: log((cooccurrence + 1) / (repo_count + 50))']
+  sample_agent_precision float [note: 'Stage-4 top-10 repo audit share matching core agent lexicon/allowlist']
+  lexicon_match boolean [not null, note: 'True if topic slug or description matches core AI-agent regex roots']
+  signal_score float [not null, note: 'Normalized 4-factor co-occurrence signal score in [0, 1]']
+  status varchar [not null, note: 'Pruning governance state: candidate, keep, review, or pruned']
+  prune_reason varchar [not null, note: 'Auditable machine-readable reason when status is pruned or review']
+  updated_at datetime [not null, note: 'UTC timestamp of last metric or status update']
+
+  indexes {
+    status [name: 'ix_silver_topic_status']
+  }
+  Note: 'Canonical GitHub topic with 4-stage pruning governance and statistical specificity metrics.'
+}
+
+TableGroup bronze_layer [color: #d97706] {
+  bronze_fetch_log
+  bronze_pipeline_run
+  bronze_source_payload
+}
+
+TableGroup silver_layer [color: #0284c7] {
+  silver_registry_listing
+  silver_repo
+  silver_repo_readme
+  silver_repo_topic
+  silver_topic
+}
+
+TableGroup gold_layer [color: #059669] {
+  gold_agent_repo_mart
+  gold_daily_ecosystem_snapshot
+  gold_daily_repo_snapshot
+}
+
+Ref: gold_agent_repo_mart.repo_id - silver_repo.id
+Ref: gold_daily_repo_snapshot.repo_id > silver_repo.id
+Ref: silver_repo_readme.repo_id - silver_repo.id
+Ref: silver_repo_topic.topic_name > silver_topic.name
+Ref: silver_repo_topic.repo_id > silver_repo.id
+Ref: silver_registry_listing.github_full_name_lower > silver_repo.full_name_lower [note: 'Logical join on canonical lowercase owner/repo (empty for non-GitHub listings)']
+Ref: silver_registry_listing.(source, external_id) - bronze_source_payload.(source, external_id) [note: 'Bronze-to-Silver lineage from immutable SHA-256 raw payload']

@@ -7,7 +7,7 @@ import sys
 from collections.abc import Sequence
 
 from ._version import __version__
-from .chartdb import export_chartdb_artifacts
+from .chartdb import export_schema_artifacts
 from .clients import DB_PATH, KAGGLE_DATASET_SLUG, WORK_DIR
 from .models import PipelineConfig
 from .pipeline import run_pipeline
@@ -27,12 +27,27 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--publish-kaggle", action="store_true", help="Publish exported artifacts to Kaggle Dataset via kagglehub")
     parser.add_argument("--kaggle-slug", type=str, default=KAGGLE_DATASET_SLUG, help="Target Kaggle Dataset slug (<owner>/<dataset>)")
     parser.add_argument("--dry-run", action="store_true", help="Run pipeline without publishing to Kaggle and print DQ summary")
-    parser.add_argument("--export-chartdb", action="store_true", help="Export ChartDB SQLite JSON and DBML schema diagrams from DB_PATH and exit")
+    parser.add_argument("--export-schema", "--export-chartdb", dest="export_schema", action="store_true", help="Export ChartDB JSON, tbls/Liam ERD JSON, and DBML 2.0 schema artifacts from DB_PATH and exit")
     args = parser.parse_args(argv)
 
-    if args.export_chartdb:
-        json_path, dbml_path, schema = export_chartdb_artifacts(db_path=DB_PATH, work_dir=WORK_DIR)
-        print(json.dumps({"chartdb_json": str(json_path), "dbml": str(dbml_path), "tables": len(schema["tables"]), "views": len(schema["views"]), "foreign_keys": len(schema["fk_info"])}, indent=2))
+    if args.export_schema:
+        out = export_schema_artifacts(db_path=DB_PATH, work_dir=WORK_DIR)
+        c_schema = out["chartdb_schema"]
+        t_schema = out["tbls_schema"]
+        print(
+            json.dumps(
+                {
+                    "chartdb_json": str(out["chartdb_json"]),
+                    "tbls_json": str(out["tbls_json"]),
+                    "dbml": str(out["dbml"]),
+                    "tables": len(c_schema["tables"]),
+                    "views": len(c_schema["views"]),
+                    "foreign_keys": len(c_schema["fk_info"]),
+                    "virtual_relations": sum(1 for r in t_schema["relations"] if r.get("virtual")),
+                },
+                indent=2,
+            )
+        )
         return 0
 
     if args.list_plugins:

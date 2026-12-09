@@ -222,21 +222,42 @@ def test_chartdb_export_cli_and_erd_renderer(
     models_mod.init_and_upgrade_alembic()
     capsys.readouterr()
 
-    rc = cli_mod.main(["--export-chartdb"])
+    rc = cli_mod.main(["--export-schema"])
     assert rc == 0
     summary = json.loads(capsys.readouterr().out)
     assert summary["tables"] >= 8
     assert summary["views"] >= 5
+    assert summary["virtual_relations"] == 2
     assert Path(summary["chartdb_json"]).exists()
+    assert Path(summary["tbls_json"]).exists()
     assert Path(summary["dbml"]).exists()
+
+    # Verify tbls/Liam ERD JSON structure + DBML 2.0 enrichment (Project, TableGroup, Notes, indexes)
+    tbls_payload = json.loads(Path(summary["tbls_json"]).read_text(encoding="utf-8"))
+    assert tbls_payload["driver"]["name"] == "sqlite"
+    assert any(t["type"] == "VIEW" for t in tbls_payload["tables"])
+    assert any(r["virtual"] is True for r in tbls_payload["relations"])
+    assert any(r["virtual"] is False for r in tbls_payload["relations"])
+    dbml_text = Path(summary["dbml"]).read_text(encoding="utf-8")
+    assert "Project chartdb_test" in dbml_text
+    assert "TableGroup bronze_layer" in dbml_text
+    assert "TableGroup silver_layer" in dbml_text
+    assert "TableGroup gold_layer" in dbml_text
+    assert "indexes {" in dbml_text
+    assert "Note:" in dbml_text
 
     schema_with_internal = chartdb_mod.introspect_sqlite_for_chartdb(db_path=db_path, include_internal=True)
     assert any(t["table"] == "alembic_version" for t in schema_with_internal["tables"])
+    tbls_with_internal = chartdb_mod.introspect_sqlite_for_tbls(db_path=db_path, include_internal=True)
+    assert any(t["name"] == "alembic_version" for t in tbls_with_internal["tables"])
     assert chartdb_mod._medallion_layer("alembic_version") == "Meta"
     assert chartdb_mod._base_type("VARCHAR(128)") == "varchar"
 
     erd_html = chartdb_mod.render_chartdb_erd_html(db_path=db_path)
     assert "Copy ChartDB SQLite JSON" in erd_html
+    assert "Copy tbls JSON (Liam ERD)" in erd_html
+    assert "Copy DBML 2.0" in erd_html
+    assert "Open Live Liam ERD" in erd_html
     assert "Open ChartDB Editor" in erd_html
     assert "gold_agent_repo_mart" in erd_html
     assert "Analytical SQL Views" in erd_html

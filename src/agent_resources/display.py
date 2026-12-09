@@ -10,7 +10,7 @@ from typing import Any
 
 import polars as pl
 
-from .chartdb import render_chartdb_erd_html
+from .chartdb import LIAM_ERD_URL, render_chartdb_erd_html
 from .clients import DB_PATH, WORK_DIR
 
 _TH_STYLE = (
@@ -137,7 +137,7 @@ def render_hero_html(version: str = "0.3.0", schema_version: str = "3.0.0") -> s
         '<span style="background:rgba(148,163,184,0.18);border:1px solid rgba(203,213,225,0.35);color:#e2e8f0;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;">Medallion SQLite + Parquet</span>'
         '<span style="background:rgba(56,189,248,0.18);border:1px solid rgba(125,211,252,0.4);color:#bae6fd;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;">Pandera + Pydantic v2</span>'
         '<span style="background:rgba(167,139,250,0.2);border:1px solid rgba(196,181,253,0.4);color:#ddd6fe;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;">Daily Snapshots + 7d Momentum</span>'
-        '<span style="background:rgba(251,191,36,0.2);border:1px solid rgba(253,224,71,0.4);color:#fef08a;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;">ChartDB ERD + DBML</span>'
+        '<span style="background:rgba(251,191,36,0.2);border:1px solid rgba(253,224,71,0.4);color:#fef08a;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;">DBML + ChartDB + tbls + Liam ERD</span>'
         "</div>"
         '<h1 style="margin:0 0 8px 0;font-size:26px;font-weight:800;letter-spacing:-0.02em;color:#ffffff;">AI Agent Resources DB &mdash; Medallion Pipeline</h1>'
         '<p style="margin:0 0 16px 0;font-size:14px;line-height:1.55;color:#cbd5e1;max-width:860px;">'
@@ -148,7 +148,8 @@ def render_hero_html(version: str = "0.3.0", schema_version: str = "3.0.0") -> s
         '<div style="display:flex;flex-wrap:wrap;gap:10px;">'
         f'<a href="{gh_url}" target="_blank" style="background:#14b8a6;color:#042f2e;text-decoration:none;padding:7px 14px;border-radius:8px;font-size:13px;font-weight:700;">GitHub Repository &rarr;</a>'
         f'<a href="{kg_url}" target="_blank" style="background:rgba(255,255,255,0.12);color:#f8fafc;border:1px solid rgba(255,255,255,0.28);text-decoration:none;padding:7px 14px;border-radius:8px;font-size:13px;font-weight:600;">Kaggle Dataset &rarr;</a>'
-        '<a href="https://github.com/chartdb/chartdb" target="_blank" style="background:rgba(255,255,255,0.10);color:#fde68a;border:1px solid rgba(253,224,71,0.3);text-decoration:none;padding:7px 14px;border-radius:8px;font-size:13px;font-weight:600;">ChartDB Schema Editor &rarr;</a>'
+        f'<a href="{LIAM_ERD_URL}" target="_blank" style="background:rgba(99,102,241,0.25);color:#e0e7ff;border:1px solid rgba(165,180,252,0.45);text-decoration:none;padding:7px 14px;border-radius:8px;font-size:13px;font-weight:600;">Live Liam ERD &rarr;</a>'
+        '<a href="https://github.com/chartdb/chartdb" target="_blank" style="background:rgba(255,255,255,0.10);color:#fde68a;border:1px solid rgba(253,224,71,0.3);text-decoration:none;padding:7px 14px;border-radius:8px;font-size:13px;font-weight:600;">ChartDB Editor &rarr;</a>'
         '<a href="https://glama.ai/mcp/reference" target="_blank" style="background:rgba(255,255,255,0.08);color:#cbd5e1;border:1px solid rgba(255,255,255,0.2);text-decoration:none;padding:7px 14px;border-radius:8px;font-size:13px;font-weight:500;">Glama API Attribution</a>'
         "</div></div>"
         '<div style="display:flex;flex-wrap:wrap;gap:12px;padding:16px 20px;background:#f8fafc;color:#0f172a;">'
@@ -466,7 +467,7 @@ def render_dashboard_html(
         + f'<div style="flex:1 1 360px;">{_section_card("Top 10 7-Day Momentum Movers", "SQL View: v_repo_momentum", mom_tbl)}</div>'
         + "</div>"
         + _section_card("Daily Ecosystem Trend (Last 7 Snapshots)", "SQL View: v_daily_ecosystem_trend", eco_tbl)
-        + _section_card("Database Schema & Interactive ERD (ChartDB)", "SQLite introspection -> chartdb_schema.json & schema.dbml", chartdb_panel)
+        + _section_card("Database Schema & Interactive ERD (DBML · ChartDB · tbls · Liam ERD)", "SQLite + SQLModel introspection -> chartdb_schema.json, tbls_schema.json & schema.dbml", chartdb_panel)
         + _section_card("Pipeline Health Telemetry", "SQL View: v_pipeline_health", health_tbl)
         + footer_html
         + "</div>"

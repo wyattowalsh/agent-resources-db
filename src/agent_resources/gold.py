@@ -651,7 +651,8 @@ def build_gold_marts(
                 f"Quickstart (Polars): `pl.read_parquet('gold_agent_repo_mart.parquet')` or "
                 f"`pl.read_parquet('gold_registry_listings_mart.parquet')`.\n"
                 f"Quickstart (SQLite): `SELECT * FROM v_repo_momentum LIMIT 20;` on `agent_resources_medallion.db`.\n"
-                f"Schema Diagrams (ChartDB): import `chartdb_schema.json` or `schema.dbml` into https://github.com/chartdb/chartdb.\n\n"
+                f"Schema Diagrams (DBML / ChartDB / tbls / Liam ERD): import `chartdb_schema.json` into https://github.com/chartdb/chartdb, "
+                f"`schema.dbml` into https://dbdiagram.io, or `tbls_schema.json` into https://github.com/k1LoW/tbls & https://github.com/liam-hq/liam.\n\n"
                 f"Attribution: MCP directory data includes records from Glama (https://glama.ai, canonical glama_url preserved) "
                 f"and MCP Ecosystem Dataset, mcptoplist.com (CC BY 4.0, https://mcptoplist.com)."
             ),

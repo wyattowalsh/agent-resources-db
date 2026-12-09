@@ -1,0 +1,73 @@
+# k1LoW/tbls configuration for AI Agent Resources DB (Medallion SQLite Lakehouse)
+# Usage:
+#   tbls doc json://docs/schema/schema.json          # regenerate GFM Markdown + Mermaid ERDs offline
+#   tbls doc sqlite://agent-resources-out/agent_resources_medallion.db
+#   tbls lint json://docs/schema/schema.json         # enforce schema documentation quality
+#   npx @liam-hq/cli erd build --format tbls --input docs/schema/schema.json
+name: agent_resources_medallion
+desc: AI Agent Resources DB — Medallion Lakehouse (Bronze / Silver / Gold) SQLite schema
+dsn: json://docs/schema/schema.json
+docPath: docs/schema
+
+exclude:
+  - alembic_version
+
+er:
+  format: mermaid
+  comment: true
+  distance: 2
+
+format:
+  adjust: true
+  sort: true
+
+lint:
+  requireTableComment:
+    enabled: true
+  requireColumnComment:
+    enabled: true
+    exclude:
+      - v_*
+  requireForeignKeyIndex:
+    enabled: false
+
+relations:
+  - table: silver_registry_listing
+    columns:
+      - github_full_name_lower
+    parentTable: silver_repo
+    parentColumns:
+      - full_name_lower
+    def: Logical join on canonical lowercase owner/repo (empty for non-GitHub listings)
+  - table: silver_registry_listing
+    columns:
+      - source
+      - external_id
+    parentTable: bronze_source_payload
+    parentColumns:
+      - source
+      - external_id
+    def: Bronze-to-Silver lineage from immutable SHA-256 raw payload
+
+viewpoints:
+  - name: Bronze Layer
+    desc: Immutable SHA-256 payloads, resumable cursor/ETag ledger, and pipeline telemetry
+    tables:
+      - bronze_source_payload
+      - bronze_fetch_log
+      - bronze_pipeline_run
+  - name: Silver Layer
+    desc: Normalized 3NF repositories, topics, READMEs, and unified 8-registry listings
+    tables:
+      - silver_repo
+      - silver_repo_readme
+      - silver_repo_topic
+      - silver_topic
+      - silver_registry_listing
+  - name: Gold Layer
+    desc: Analysis-ready denormalized repo mart and daily longitudinal snapshots
+    tables:
+      - gold_agent_repo_mart
+      - gold_daily_repo_snapshot
+      - gold_daily_ecosystem_snapshot
+      - silver_repo

@@ -582,6 +582,7 @@ KAGGLE_ARTIFACT_FILES: tuple[str, ...] = (
     "gold_topic_governance_mart.parquet",
     "silver_repo_readmes.parquet",
     "chartdb_schema.json",
+    "tbls_schema.json",
     "schema.dbml",
     "gold_manifest.json",
     "dataset-metadata.json",

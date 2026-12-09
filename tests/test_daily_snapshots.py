@@ -149,6 +149,7 @@ def test_daily_snapshots_multiday_idempotency_and_momentum(tmp_path: Path, monke
     assert "<svg " in dash and "Total Stars Trajectory" in dash
     assert "Filter by repository name..." in dash and "Glama" in dash
     assert "Copy ChartDB SQLite JSON" in dash and "Open ChartDB Editor" in dash
+    assert "Copy tbls JSON (Liam ERD)" in dash and "Open Live Liam ERD" in dash
     assert "mcptoplist.com" in dash
 
 

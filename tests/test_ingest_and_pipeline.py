@@ -254,6 +254,7 @@ def test_full_offline_pipeline_e2e_with_plugins(tmp_path: Path, monkeypatch: pyt
             "gold_manifest.json",
             "dataset-metadata.json",
             "chartdb_schema.json",
+            "tbls_schema.json",
             "schema.dbml",
         ):
             assert (tmp_path / fname).exists(), f"Missing artifact: {fname}"
@@ -262,6 +263,9 @@ def test_full_offline_pipeline_e2e_with_plugins(tmp_path: Path, monkeypatch: pyt
         assert len(cdb_schema["tables"]) >= 8
         assert len(cdb_schema["pk_info"]) >= 8
         assert len(cdb_schema["views"]) >= 5
+        tbls_schema = json.loads((tmp_path / "tbls_schema.json").read_text())
+        assert tbls_schema["driver"]["name"] == "sqlite"
+        assert len(tbls_schema["relations"]) >= 7
 
         listings_mart = pl.read_parquet(tmp_path / "gold_registry_listings_mart.parquet")
         assert listings_mart.height >= 1

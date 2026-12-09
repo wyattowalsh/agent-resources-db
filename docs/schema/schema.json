@@ -1,0 +1,2548 @@
+{
+  "name": "agent_resources_medallion",
+  "desc": "AI Agent Resources DB \u2014 Medallion Lakehouse (Bronze / Silver / Gold) SQLite schema",
+  "tables": [
+    {
+      "name": "bronze_fetch_log",
+      "type": "TABLE",
+      "comment": "Resumable cursor, TTL cache, ETag, and HTTP 404 skip ledger across all upstream endpoints.",
+      "columns": [
+        {
+          "name": "cache_key",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Deterministic cache key (e.g., gh:topics:mcp:p1 or glama:v1/servers:cursor)"
+        },
+        {
+          "name": "source",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Upstream source system name"
+        },
+        {
+          "name": "endpoint",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "API endpoint path queried"
+        },
+        {
+          "name": "http_status",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": null,
+          "comment": "HTTP status code returned (404/410/451 cached to avoid redundant retries)"
+        },
+        {
+          "name": "item_count",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": null,
+          "comment": "Number of items returned on the most recent fetch"
+        },
+        {
+          "name": "incomplete_results",
+          "type": "BOOLEAN",
+          "nullable": false,
+          "default": null,
+          "comment": "True if pagination has more pages or GitHub flagged incomplete_results"
+        },
+        {
+          "name": "next_cursor",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Opaque pagination cursor or numeric offset for resumable crawls"
+        },
+        {
+          "name": "etag",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Optional HTTP ETag header for conditional requests"
+        },
+        {
+          "name": "fetched_at",
+          "type": "DATETIME",
+          "nullable": false,
+          "default": null,
+          "comment": "UTC timestamp of the last fetch used for TTL freshness checks"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ix_bronze_fetch_log_source",
+          "def": "CREATE INDEX ix_bronze_fetch_log_source ON bronze_fetch_log (source)",
+          "table": "bronze_fetch_log",
+          "columns": [
+            "source"
+          ],
+          "comment": ""
+        },
+        {
+          "name": "sqlite_autoindex_bronze_fetch_log_1",
+          "def": "CREATE UNIQUE INDEX sqlite_autoindex_bronze_fetch_log_1 ON bronze_fetch_log (cache_key)",
+          "table": "bronze_fetch_log",
+          "columns": [
+            "cache_key"
+          ],
+          "comment": ""
+        }
+      ],
+      "constraints": [
+        {
+          "name": "pk_bronze_fetch_log",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (cache_key)",
+          "table": "bronze_fetch_log",
+          "referenced_table": null,
+          "columns": [
+            "cache_key"
+          ],
+          "referenced_columns": [],
+          "comment": ""
+        }
+      ],
+      "triggers": [],
+      "def": "CREATE TABLE bronze_fetch_log (\n\tcache_key VARCHAR NOT NULL, \n\tsource VARCHAR NOT NULL, \n\tendpoint VARCHAR NOT NULL, \n\thttp_status INTEGER NOT NULL, \n\titem_count INTEGER NOT NULL, \n\tincomplete_results BOOLEAN NOT NULL, \n\tnext_cursor VARCHAR NOT NULL, \n\tetag VARCHAR NOT NULL, \n\tfetched_at DATETIME NOT NULL, \n\tCONSTRAINT pk_bronze_fetch_log PRIMARY KEY (cache_key)\n)"
+    },
+    {
+      "name": "bronze_pipeline_run",
+      "type": "TABLE",
+      "comment": "Execution telemetry and health history for unattended scheduled Kaggle runs.",
+      "columns": [
+        {
+          "name": "run_id",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Unique pipeline execution identifier (UTC timestamp + random hex suffix)"
+        },
+        {
+          "name": "runtime",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Execution environment (kaggle, colab, or local)"
+        },
+        {
+          "name": "started_at",
+          "type": "DATETIME",
+          "nullable": false,
+          "default": null,
+          "comment": "UTC timestamp when the pipeline run started"
+        },
+        {
+          "name": "finished_at",
+          "type": "DATETIME",
+          "nullable": true,
+          "default": null,
+          "comment": "UTC timestamp when the pipeline run completed"
+        },
+        {
+          "name": "duration_s",
+          "type": "FLOAT",
+          "nullable": false,
+          "default": null,
+          "comment": "Total end-to-end wall-clock runtime in seconds"
+        },
+        {
+          "name": "status",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Outcome state: running, success, partial, or failed"
+        },
+        {
+          "name": "repos_total",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": null,
+          "comment": "Total active repositories materialized in GoldAgentRepoMart"
+        },
+        {
+          "name": "listings_total",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": null,
+          "comment": "Total normalized listings across all 8 external directories"
+        },
+        {
+          "name": "topics_approved",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": null,
+          "comment": "Total GitHub topics with status='keep' after 4-stage pruning"
+        },
+        {
+          "name": "readmes_cached",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": null,
+          "comment": "Total repository READMEs cached in SilverRepoReadme"
+        },
+        {
+          "name": "dq_passed",
+          "type": "BOOLEAN",
+          "nullable": false,
+          "default": null,
+          "comment": "True if all Data Quality Gates and Pandera schemas passed"
+        },
+        {
+          "name": "notes_json",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "JSON summary of per-source coverage counts and any isolated stage errors"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "sqlite_autoindex_bronze_pipeline_run_1",
+          "def": "CREATE UNIQUE INDEX sqlite_autoindex_bronze_pipeline_run_1 ON bronze_pipeline_run (run_id)",
+          "table": "bronze_pipeline_run",
+          "columns": [
+            "run_id"
+          ],
+          "comment": ""
+        }
+      ],
+      "constraints": [
+        {
+          "name": "pk_bronze_pipeline_run",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (run_id)",
+          "table": "bronze_pipeline_run",
+          "referenced_table": null,
+          "columns": [
+            "run_id"
+          ],
+          "referenced_columns": [],
+          "comment": ""
+        }
+      ],
+      "triggers": [],
+      "def": "CREATE TABLE bronze_pipeline_run (\n\trun_id VARCHAR NOT NULL, \n\truntime VARCHAR NOT NULL, \n\tstarted_at DATETIME NOT NULL, \n\tfinished_at DATETIME, \n\tduration_s FLOAT NOT NULL, \n\tstatus VARCHAR NOT NULL, \n\trepos_total INTEGER NOT NULL, \n\tlistings_total INTEGER NOT NULL, \n\ttopics_approved INTEGER NOT NULL, \n\treadmes_cached INTEGER NOT NULL, \n\tdq_passed BOOLEAN NOT NULL, \n\tnotes_json VARCHAR NOT NULL, \n\tCONSTRAINT pk_bronze_pipeline_run PRIMARY KEY (run_id)\n)"
+    },
+    {
+      "name": "bronze_source_payload",
+      "type": "TABLE",
+      "comment": "Raw, unmodified API/directory payload stored with SHA-256 content hash for change detection.",
+      "columns": [
+        {
+          "name": "source",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Upstream directory identifier (e.g., glama, pulsemcp, skills_sh)"
+        },
+        {
+          "name": "external_id",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Upstream-native record identifier or slug"
+        },
+        {
+          "name": "endpoint",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Source API path or GitHub catalog path that produced this record"
+        },
+        {
+          "name": "payload_hash",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "SHA-256 hex digest of canonical JSON payload for idempotent change detection"
+        },
+        {
+          "name": "raw_json",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Complete raw JSON payload preserved losslessly for replayability"
+        },
+        {
+          "name": "fetched_at",
+          "type": "DATETIME",
+          "nullable": false,
+          "default": null,
+          "comment": "UTC timestamp when this payload version was last ingested"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ix_bronze_source_payload_payload_hash",
+          "def": "CREATE INDEX ix_bronze_source_payload_payload_hash ON bronze_source_payload (payload_hash)",
+          "table": "bronze_source_payload",
+          "columns": [
+            "payload_hash"
+          ],
+          "comment": ""
+        },
+        {
+          "name": "sqlite_autoindex_bronze_source_payload_1",
+          "def": "CREATE UNIQUE INDEX sqlite_autoindex_bronze_source_payload_1 ON bronze_source_payload (source, external_id)",
+          "table": "bronze_source_payload",
+          "columns": [
+            "source",
+            "external_id"
+          ],
+          "comment": ""
+        }
+      ],
+      "constraints": [
+        {
+          "name": "pk_bronze_source_payload",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (source, external_id)",
+          "table": "bronze_source_payload",
+          "referenced_table": null,
+          "columns": [
+            "source",
+            "external_id"
+          ],
+          "referenced_columns": [],
+          "comment": ""
+        }
+      ],
+      "triggers": [],
+      "def": "CREATE TABLE bronze_source_payload (\n\tsource VARCHAR NOT NULL, \n\texternal_id VARCHAR NOT NULL, \n\tendpoint VARCHAR NOT NULL, \n\tpayload_hash VARCHAR NOT NULL, \n\traw_json VARCHAR NOT NULL, \n\tfetched_at DATETIME NOT NULL, \n\tCONSTRAINT pk_bronze_source_payload PRIMARY KEY (source, external_id)\n)"
+    },
+    {
+      "name": "gold_agent_repo_mart",
+      "type": "TABLE",
+      "comment": "Analysis-ready denormalized mart: 1 row per active non-fork AI-agent GitHub repository.",
+      "columns": [
+        {
+          "name": "repo_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": null,
+          "comment": "Foreign key to silver_repo.id"
+        },
+        {
+          "name": "full_name",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Case-preserved GitHub owner/repo"
+        },
+        {
+          "name": "primary_category",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Primary auto-classified agentic taxonomy bucket"
+        },
+        {
+          "name": "categories_json",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "JSON array of all matched multi-label taxonomy buckets"
+        },
+        {
+          "name": "stars",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": null,
+          "comment": "GitHub stargazers count"
+        },
+        {
+          "name": "stars_per_day",
+          "type": "FLOAT",
+          "nullable": false,
+          "default": null,
+          "comment": "Bayesian-damped star velocity: stars / (age_days + 30)"
+        },
+        {
+          "name": "fork_ratio",
+          "type": "FLOAT",
+          "nullable": false,
+          "default": null,
+          "comment": "Developer adoption ratio: min(forks / max(stars, 1), 1.0)"
+        },
+        {
+          "name": "age_days",
+          "type": "FLOAT",
+          "nullable": false,
+          "default": null,
+          "comment": "Repository age in days since created_at (-1 if unknown)"
+        },
+        {
+          "name": "days_since_push",
+          "type": "FLOAT",
+          "nullable": false,
+          "default": null,
+          "comment": "Days elapsed since last Git push (-1 if unknown)"
+        },
+        {
+          "name": "is_active_90d",
+          "type": "BOOLEAN",
+          "nullable": false,
+          "default": null,
+          "comment": "True if repository received a push within the last 90 days"
+        },
+        {
+          "name": "language",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Primary programming language"
+        },
+        {
+          "name": "license_spdx",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "SPDX license identifier"
+        },
+        {
+          "name": "has_license",
+          "type": "BOOLEAN",
+          "nullable": false,
+          "default": null,
+          "comment": "True if repository has a valid non-NOASSERTION SPDX license"
+        },
+        {
+          "name": "has_readme",
+          "type": "BOOLEAN",
+          "nullable": false,
+          "default": null,
+          "comment": "True if README markdown is cached in SilverRepoReadme"
+        },
+        {
+          "name": "readme_chars",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": null,
+          "comment": "Untruncated character length of the repository README"
+        },
+        {
+          "name": "registry_source_count",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": null,
+          "comment": "Distinct external directories listing this repository (0-8)"
+        },
+        {
+          "name": "has_official_listing",
+          "type": "BOOLEAN",
+          "nullable": false,
+          "default": null,
+          "comment": "True if listed in any official/curated directory"
+        },
+        {
+          "name": "total_listings",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": null,
+          "comment": "Total listings across directories (may exceed source count for monorepos)"
+        },
+        {
+          "name": "total_downloads",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": null,
+          "comment": "Aggregated package downloads / skill installs across all directories"
+        },
+        {
+          "name": "total_tools",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": null,
+          "comment": "Aggregated MCP tools exposed across directory listings"
+        },
+        {
+          "name": "total_remotes",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": null,
+          "comment": "Aggregated remote MCP endpoints declared across directory listings"
+        },
+        {
+          "name": "sources_json",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "JSON array of external directory slugs where this repository appears"
+        },
+        {
+          "name": "glama_urls_json",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "JSON array of canonical Glama listing URLs for API license attribution"
+        },
+        {
+          "name": "ecosystem_score",
+          "type": "FLOAT",
+          "nullable": false,
+          "default": null,
+          "comment": "Composite ranking score in [0, 1] computed from registered Gold metrics"
+        },
+        {
+          "name": "momentum_window_days",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": null,
+          "comment": "Observed trailing snapshot window in days (0 on Day 1, up to 7)"
+        },
+        {
+          "name": "stars_delta_7d",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": "Trailing up-to-7d GitHub star delta (None on Day 1 when no prior snapshot exists)"
+        },
+        {
+          "name": "downloads_delta_7d",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": "Trailing up-to-7d registry download delta (None on Day 1)"
+        },
+        {
+          "name": "rank_delta_7d",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": "Trailing up-to-7d overall rank improvement (positive = moved up; None on Day 1)"
+        },
+        {
+          "name": "is_new_7d",
+          "type": "BOOLEAN",
+          "nullable": false,
+          "default": null,
+          "comment": "True if repository first appeared in daily snapshots within the trailing 7 days"
+        },
+        {
+          "name": "custom_metrics_json",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "JSON object storing extra custom plugin metric output_column values"
+        },
+        {
+          "name": "discovery_source",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Origin: github_topic or registry_backfill"
+        },
+        {
+          "name": "built_at",
+          "type": "DATETIME",
+          "nullable": false,
+          "default": null,
+          "comment": "UTC timestamp when this Gold mart snapshot was materialized"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ix_gold_agent_repo_mart_full_name",
+          "def": "CREATE INDEX ix_gold_agent_repo_mart_full_name ON gold_agent_repo_mart (full_name)",
+          "table": "gold_agent_repo_mart",
+          "columns": [
+            "full_name"
+          ],
+          "comment": ""
+        },
+        {
+          "name": "ix_gold_agent_repo_mart_registry_source_count",
+          "def": "CREATE INDEX ix_gold_agent_repo_mart_registry_source_count ON gold_agent_repo_mart (registry_source_count)",
+          "table": "gold_agent_repo_mart",
+          "columns": [
+            "registry_source_count"
+          ],
+          "comment": ""
+        },
+        {
+          "name": "ix_gold_agent_repo_mart_primary_category",
+          "def": "CREATE INDEX ix_gold_agent_repo_mart_primary_category ON gold_agent_repo_mart (primary_category)",
+          "table": "gold_agent_repo_mart",
+          "columns": [
+            "primary_category"
+          ],
+          "comment": ""
+        },
+        {
+          "name": "ix_gold_agent_repo_mart_has_official_listing",
+          "def": "CREATE INDEX ix_gold_agent_repo_mart_has_official_listing ON gold_agent_repo_mart (has_official_listing)",
+          "table": "gold_agent_repo_mart",
+          "columns": [
+            "has_official_listing"
+          ],
+          "comment": ""
+        },
+        {
+          "name": "ix_gold_agent_repo_mart_ecosystem_score",
+          "def": "CREATE INDEX ix_gold_agent_repo_mart_ecosystem_score ON gold_agent_repo_mart (ecosystem_score)",
+          "table": "gold_agent_repo_mart",
+          "columns": [
+            "ecosystem_score"
+          ],
+          "comment": ""
+        },
+        {
+          "name": "ix_gold_agent_repo_mart_stars",
+          "def": "CREATE INDEX ix_gold_agent_repo_mart_stars ON gold_agent_repo_mart (stars)",
+          "table": "gold_agent_repo_mart",
+          "columns": [
+            "stars"
+          ],
+          "comment": ""
+        },
+        {
+          "name": "ix_gold_agent_repo_mart_is_active_90d",
+          "def": "CREATE INDEX ix_gold_agent_repo_mart_is_active_90d ON gold_agent_repo_mart (is_active_90d)",
+          "table": "gold_agent_repo_mart",
+          "columns": [
+            "is_active_90d"
+          ],
+          "comment": ""
+        },
+        {
+          "name": "ix_gold_cat_score",
+          "def": "CREATE INDEX ix_gold_cat_score ON gold_agent_repo_mart (primary_category, ecosystem_score)",
+          "table": "gold_agent_repo_mart",
+          "columns": [
+            "primary_category",
+            "ecosystem_score"
+          ],
+          "comment": ""
+        }
+      ],
+      "constraints": [
+        {
+          "name": "pk_gold_agent_repo_mart",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (repo_id)",
+          "table": "gold_agent_repo_mart",
+          "referenced_table": null,
+          "columns": [
+            "repo_id"
+          ],
+          "referenced_columns": [],
+          "comment": ""
+        },
+        {
+          "name": "fk_gold_agent_repo_mart_repo_id_silver_repo_id",
+          "type": "FOREIGN KEY",
+          "def": "FOREIGN KEY (repo_id) REFERENCES silver_repo (id) ON UPDATE NO ACTION ON DELETE NO ACTION",
+          "table": "gold_agent_repo_mart",
+          "referenced_table": "silver_repo",
+          "columns": [
+            "repo_id"
+          ],
+          "referenced_columns": [
+            "id"
+          ],
+          "comment": ""
+        }
+      ],
+      "triggers": [],
+      "def": "CREATE TABLE gold_agent_repo_mart (\n\trepo_id INTEGER NOT NULL, \n\tfull_name VARCHAR NOT NULL, \n\tprimary_category VARCHAR NOT NULL, \n\tcategories_json VARCHAR NOT NULL, \n\tstars INTEGER NOT NULL, \n\tstars_per_day FLOAT NOT NULL, \n\tfork_ratio FLOAT NOT NULL, \n\tage_days FLOAT NOT NULL, \n\tdays_since_push FLOAT NOT NULL, \n\tis_active_90d BOOLEAN NOT NULL, \n\tlanguage VARCHAR NOT NULL, \n\tlicense_spdx VARCHAR NOT NULL, \n\thas_license BOOLEAN NOT NULL, \n\thas_readme BOOLEAN NOT NULL, \n\treadme_chars INTEGER NOT NULL, \n\tregistry_source_count INTEGER NOT NULL, \n\thas_official_listing BOOLEAN NOT NULL, \n\ttotal_listings INTEGER NOT NULL, \n\ttotal_downloads INTEGER NOT NULL, \n\ttotal_tools INTEGER NOT NULL, \n\ttotal_remotes INTEGER NOT NULL, \n\tsources_json VARCHAR NOT NULL, \n\tglama_urls_json VARCHAR NOT NULL, \n\tecosystem_score FLOAT NOT NULL, \n\tmomentum_window_days INTEGER NOT NULL, \n\tstars_delta_7d INTEGER, \n\tdownloads_delta_7d INTEGER, \n\trank_delta_7d INTEGER, \n\tis_new_7d BOOLEAN NOT NULL, \n\tcustom_metrics_json VARCHAR NOT NULL, \n\tdiscovery_source VARCHAR NOT NULL, \n\tbuilt_at DATETIME NOT NULL, \n\tCONSTRAINT pk_gold_agent_repo_mart PRIMARY KEY (repo_id), \n\tCONSTRAINT fk_gold_agent_repo_mart_repo_id_silver_repo FOREIGN KEY(repo_id) REFERENCES silver_repo (id)\n)"
+    },
+    {
+      "name": "gold_daily_ecosystem_snapshot",
+      "type": "TABLE",
+      "comment": "Daily macro-level ecosystem rollup (1 row per UTC day) tracking overall catalog growth.",
+      "columns": [
+        {
+          "name": "snapshot_date",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "UTC snapshot date in YYYY-MM-DD format"
+        },
+        {
+          "name": "repos_total",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": null,
+          "comment": "Total active non-fork repos in GoldAgentRepoMart"
+        },
+        {
+          "name": "active_90d_repos",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": null,
+          "comment": "Repos pushed within the past 90 days"
+        },
+        {
+          "name": "official_repos",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": null,
+          "comment": "Repos listed in at least one official catalog"
+        },
+        {
+          "name": "readmes_cached",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": null,
+          "comment": "Repos with cached README markdown"
+        },
+        {
+          "name": "listings_total",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": null,
+          "comment": "Total normalized listings across external directories"
+        },
+        {
+          "name": "gap_repos",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": null,
+          "comment": "Registry-only GitHub repos pending Core API backfill"
+        },
+        {
+          "name": "total_stars",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": null,
+          "comment": "Sum of GitHub stars across all Gold repos"
+        },
+        {
+          "name": "total_downloads",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": null,
+          "comment": "Sum of registry downloads/installs across all Gold repos"
+        },
+        {
+          "name": "median_stars",
+          "type": "FLOAT",
+          "nullable": false,
+          "default": null,
+          "comment": "Median GitHub stars across all Gold repos"
+        },
+        {
+          "name": "category_counts_json",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "JSON map of primary_category to repo count"
+        },
+        {
+          "name": "source_coverage_json",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "JSON map of source slug to matched Gold repo count"
+        },
+        {
+          "name": "built_at",
+          "type": "DATETIME",
+          "nullable": false,
+          "default": null,
+          "comment": "UTC timestamp when this daily snapshot was recorded"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "sqlite_autoindex_gold_daily_ecosystem_snapshot_1",
+          "def": "CREATE UNIQUE INDEX sqlite_autoindex_gold_daily_ecosystem_snapshot_1 ON gold_daily_ecosystem_snapshot (snapshot_date)",
+          "table": "gold_daily_ecosystem_snapshot",
+          "columns": [
+            "snapshot_date"
+          ],
+          "comment": ""
+        }
+      ],
+      "constraints": [
+        {
+          "name": "pk_gold_daily_ecosystem_snapshot",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (snapshot_date)",
+          "table": "gold_daily_ecosystem_snapshot",
+          "referenced_table": null,
+          "columns": [
+            "snapshot_date"
+          ],
+          "referenced_columns": [],
+          "comment": ""
+        }
+      ],
+      "triggers": [],
+      "def": "CREATE TABLE gold_daily_ecosystem_snapshot (\n\tsnapshot_date VARCHAR NOT NULL, \n\trepos_total INTEGER NOT NULL, \n\tactive_90d_repos INTEGER NOT NULL, \n\tofficial_repos INTEGER NOT NULL, \n\treadmes_cached INTEGER NOT NULL, \n\tlistings_total INTEGER NOT NULL, \n\tgap_repos INTEGER NOT NULL, \n\ttotal_stars INTEGER NOT NULL, \n\ttotal_downloads INTEGER NOT NULL, \n\tmedian_stars FLOAT NOT NULL, \n\tcategory_counts_json VARCHAR NOT NULL, \n\tsource_coverage_json VARCHAR NOT NULL, \n\tbuilt_at DATETIME NOT NULL, \n\tCONSTRAINT pk_gold_daily_ecosystem_snapshot PRIMARY KEY (snapshot_date)\n)"
+    },
+    {
+      "name": "gold_daily_repo_snapshot",
+      "type": "TABLE",
+      "comment": "Narrow daily time-series snapshot (1 row per active repo per UTC day; idempotent on same-day re-runs).",
+      "columns": [
+        {
+          "name": "snapshot_date",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "UTC snapshot date in YYYY-MM-DD format"
+        },
+        {
+          "name": "repo_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": null,
+          "comment": "Foreign key to silver_repo.id"
+        },
+        {
+          "name": "full_name",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Case-preserved GitHub owner/repo on snapshot_date"
+        },
+        {
+          "name": "primary_category",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Primary taxonomy category on snapshot_date"
+        },
+        {
+          "name": "stars",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": null,
+          "comment": "GitHub stargazers count on snapshot_date"
+        },
+        {
+          "name": "forks",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": null,
+          "comment": "GitHub forks count on snapshot_date"
+        },
+        {
+          "name": "open_issues",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": null,
+          "comment": "GitHub open issues count on snapshot_date"
+        },
+        {
+          "name": "stars_per_day",
+          "type": "FLOAT",
+          "nullable": false,
+          "default": null,
+          "comment": "Bayesian-damped star velocity on snapshot_date"
+        },
+        {
+          "name": "is_active_90d",
+          "type": "BOOLEAN",
+          "nullable": false,
+          "default": null,
+          "comment": "True if pushed within 90 days of snapshot_date"
+        },
+        {
+          "name": "registry_source_count",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": null,
+          "comment": "Distinct external registries listing the repo on snapshot_date"
+        },
+        {
+          "name": "total_downloads",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": null,
+          "comment": "Aggregated registry downloads/installs on snapshot_date"
+        },
+        {
+          "name": "ecosystem_score",
+          "type": "FLOAT",
+          "nullable": false,
+          "default": null,
+          "comment": "Composite ecosystem score in [0, 1] on snapshot_date"
+        },
+        {
+          "name": "rank_overall",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": null,
+          "comment": "1-based overall ecosystem_score rank on snapshot_date"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ix_gold_daily_repo_snapshot_full_name",
+          "def": "CREATE INDEX ix_gold_daily_repo_snapshot_full_name ON gold_daily_repo_snapshot (full_name)",
+          "table": "gold_daily_repo_snapshot",
+          "columns": [
+            "full_name"
+          ],
+          "comment": ""
+        },
+        {
+          "name": "ix_snap_repo_date",
+          "def": "CREATE INDEX ix_snap_repo_date ON gold_daily_repo_snapshot (repo_id, snapshot_date)",
+          "table": "gold_daily_repo_snapshot",
+          "columns": [
+            "repo_id",
+            "snapshot_date"
+          ],
+          "comment": ""
+        },
+        {
+          "name": "sqlite_autoindex_gold_daily_repo_snapshot_1",
+          "def": "CREATE UNIQUE INDEX sqlite_autoindex_gold_daily_repo_snapshot_1 ON gold_daily_repo_snapshot (snapshot_date, repo_id)",
+          "table": "gold_daily_repo_snapshot",
+          "columns": [
+            "snapshot_date",
+            "repo_id"
+          ],
+          "comment": ""
+        }
+      ],
+      "constraints": [
+        {
+          "name": "pk_gold_daily_repo_snapshot",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (snapshot_date, repo_id)",
+          "table": "gold_daily_repo_snapshot",
+          "referenced_table": null,
+          "columns": [
+            "snapshot_date",
+            "repo_id"
+          ],
+          "referenced_columns": [],
+          "comment": ""
+        },
+        {
+          "name": "fk_gold_daily_repo_snapshot_repo_id_silver_repo_id",
+          "type": "FOREIGN KEY",
+          "def": "FOREIGN KEY (repo_id) REFERENCES silver_repo (id) ON UPDATE NO ACTION ON DELETE NO ACTION",
+          "table": "gold_daily_repo_snapshot",
+          "referenced_table": "silver_repo",
+          "columns": [
+            "repo_id"
+          ],
+          "referenced_columns": [
+            "id"
+          ],
+          "comment": ""
+        }
+      ],
+      "triggers": [],
+      "def": "CREATE TABLE gold_daily_repo_snapshot (\n\tsnapshot_date VARCHAR NOT NULL, \n\trepo_id INTEGER NOT NULL, \n\tfull_name VARCHAR NOT NULL, \n\tprimary_category VARCHAR NOT NULL, \n\tstars INTEGER NOT NULL, \n\tforks INTEGER NOT NULL, \n\topen_issues INTEGER NOT NULL, \n\tstars_per_day FLOAT NOT NULL, \n\tis_active_90d BOOLEAN NOT NULL, \n\tregistry_source_count INTEGER NOT NULL, \n\ttotal_downloads INTEGER NOT NULL, \n\tecosystem_score FLOAT NOT NULL, \n\trank_overall INTEGER NOT NULL, \n\tCONSTRAINT pk_gold_daily_repo_snapshot PRIMARY KEY (snapshot_date, repo_id), \n\tCONSTRAINT fk_gold_daily_repo_snapshot_repo_id_silver_repo FOREIGN KEY(repo_id) REFERENCES silver_repo (id)\n)"
+    },
+    {
+      "name": "silver_registry_listing",
+      "type": "TABLE",
+      "comment": "Unified normalized listing table across all 8 external MCP, skill, and plugin directories.",
+      "columns": [
+        {
+          "name": "source",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Directory source slug (official_mcp, glama, pulsemcp, mcpso, anthropic_official, openai_official, skills_sh, agentic_awesome_skills)"
+        },
+        {
+          "name": "external_id",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Source-unique listing identifier"
+        },
+        {
+          "name": "listing_type",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Normalized entity type: mcp_server, skill, plugin, or connector"
+        },
+        {
+          "name": "name",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Listing slug or package name"
+        },
+        {
+          "name": "title",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Human-readable listing title"
+        },
+        {
+          "name": "version",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Published semantic version if provided by registry"
+        },
+        {
+          "name": "description",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Listing summary description (max 1,000 chars)"
+        },
+        {
+          "name": "canonical_url",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Canonical directory page URL (preserves glama_url for Glama API attribution)"
+        },
+        {
+          "name": "repo_url",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Raw source code repository URL reported by the directory"
+        },
+        {
+          "name": "github_full_name_lower",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Normalized lowercase GitHub owner/repo join key (empty if non-GitHub)"
+        },
+        {
+          "name": "repo_subpath",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Monorepo subdirectory path (e.g., src/filesystem or plugins/figma)"
+        },
+        {
+          "name": "package_registry",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Distribution registry name (e.g., npm, pypi, oci)"
+        },
+        {
+          "name": "package_name",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Installable package identifier"
+        },
+        {
+          "name": "downloads",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": null,
+          "comment": "Reported package download count or skill install count"
+        },
+        {
+          "name": "registry_stars",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": null,
+          "comment": "GitHub stars reported by the external directory"
+        },
+        {
+          "name": "tools_count",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": null,
+          "comment": "Number of MCP tools introspected/exposed by this server"
+        },
+        {
+          "name": "remotes_count",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": null,
+          "comment": "Number of hosted remote MCP endpoints declared"
+        },
+        {
+          "name": "is_official",
+          "type": "BOOLEAN",
+          "nullable": false,
+          "default": null,
+          "comment": "True if first-party official or vendor-curated listing"
+        },
+        {
+          "name": "is_deprecated",
+          "type": "BOOLEAN",
+          "nullable": false,
+          "default": null,
+          "comment": "True if upstream catalog is marked deprecated (e.g., openai/skills)"
+        },
+        {
+          "name": "attributes_json",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "JSON array of normalized directory tags, categories, or manifest paths"
+        },
+        {
+          "name": "updated_at",
+          "type": "DATETIME",
+          "nullable": false,
+          "default": null,
+          "comment": "UTC timestamp of last ingestion"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ix_silver_registry_listing_name",
+          "def": "CREATE INDEX ix_silver_registry_listing_name ON silver_registry_listing (name)",
+          "table": "silver_registry_listing",
+          "columns": [
+            "name"
+          ],
+          "comment": ""
+        },
+        {
+          "name": "ix_silver_registry_listing_github_full_name_lower",
+          "def": "CREATE INDEX ix_silver_registry_listing_github_full_name_lower ON silver_registry_listing (github_full_name_lower)",
+          "table": "silver_registry_listing",
+          "columns": [
+            "github_full_name_lower"
+          ],
+          "comment": ""
+        },
+        {
+          "name": "ix_silver_registry_listing_is_official",
+          "def": "CREATE INDEX ix_silver_registry_listing_is_official ON silver_registry_listing (is_official)",
+          "table": "silver_registry_listing",
+          "columns": [
+            "is_official"
+          ],
+          "comment": ""
+        },
+        {
+          "name": "ix_silver_registry_listing_listing_type",
+          "def": "CREATE INDEX ix_silver_registry_listing_listing_type ON silver_registry_listing (listing_type)",
+          "table": "silver_registry_listing",
+          "columns": [
+            "listing_type"
+          ],
+          "comment": ""
+        },
+        {
+          "name": "ix_reg_src_repo",
+          "def": "CREATE INDEX ix_reg_src_repo ON silver_registry_listing (source, github_full_name_lower)",
+          "table": "silver_registry_listing",
+          "columns": [
+            "source",
+            "github_full_name_lower"
+          ],
+          "comment": ""
+        },
+        {
+          "name": "sqlite_autoindex_silver_registry_listing_1",
+          "def": "CREATE UNIQUE INDEX sqlite_autoindex_silver_registry_listing_1 ON silver_registry_listing (source, external_id)",
+          "table": "silver_registry_listing",
+          "columns": [
+            "source",
+            "external_id"
+          ],
+          "comment": ""
+        }
+      ],
+      "constraints": [
+        {
+          "name": "pk_silver_registry_listing",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (source, external_id)",
+          "table": "silver_registry_listing",
+          "referenced_table": null,
+          "columns": [
+            "source",
+            "external_id"
+          ],
+          "referenced_columns": [],
+          "comment": ""
+        }
+      ],
+      "triggers": [],
+      "def": "CREATE TABLE silver_registry_listing (\n\tsource VARCHAR NOT NULL, \n\texternal_id VARCHAR NOT NULL, \n\tlisting_type VARCHAR NOT NULL, \n\tname VARCHAR NOT NULL, \n\ttitle VARCHAR NOT NULL, \n\tversion VARCHAR NOT NULL, \n\tdescription VARCHAR NOT NULL, \n\tcanonical_url VARCHAR NOT NULL, \n\trepo_url VARCHAR NOT NULL, \n\tgithub_full_name_lower VARCHAR NOT NULL, \n\trepo_subpath VARCHAR NOT NULL, \n\tpackage_registry VARCHAR NOT NULL, \n\tpackage_name VARCHAR NOT NULL, \n\tdownloads INTEGER NOT NULL, \n\tregistry_stars INTEGER NOT NULL, \n\ttools_count INTEGER NOT NULL, \n\tremotes_count INTEGER NOT NULL, \n\tis_official BOOLEAN NOT NULL, \n\tis_deprecated BOOLEAN NOT NULL, \n\tattributes_json VARCHAR NOT NULL, \n\tupdated_at DATETIME NOT NULL, \n\tCONSTRAINT pk_silver_registry_listing PRIMARY KEY (source, external_id)\n)"
+    },
+    {
+      "name": "silver_repo",
+      "type": "TABLE",
+      "comment": "Canonical GitHub repository metadata shared across topic harvests and registry backfills.",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": null,
+          "comment": "Immutable GitHub numeric repository ID"
+        },
+        {
+          "name": "full_name",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Case-preserved GitHub owner/repo identifier"
+        },
+        {
+          "name": "full_name_lower",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Canonical lowercase owner/repo join key across all registries"
+        },
+        {
+          "name": "description",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Whitespace-normalized GitHub repository description (max 1,000 chars)"
+        },
+        {
+          "name": "stars",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": null,
+          "comment": "GitHub stargazers count"
+        },
+        {
+          "name": "forks",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": null,
+          "comment": "GitHub forks count"
+        },
+        {
+          "name": "open_issues",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": null,
+          "comment": "GitHub open issues and pull requests count"
+        },
+        {
+          "name": "language",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Primary programming language detected by GitHub Linguist"
+        },
+        {
+          "name": "license_spdx",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "SPDX license identifier (e.g., MIT, Apache-2.0)"
+        },
+        {
+          "name": "homepage",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Project homepage or documentation URL"
+        },
+        {
+          "name": "url",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Canonical GitHub HTML repository URL"
+        },
+        {
+          "name": "is_archived",
+          "type": "BOOLEAN",
+          "nullable": false,
+          "default": null,
+          "comment": "True if repository is archived on GitHub"
+        },
+        {
+          "name": "is_fork",
+          "type": "BOOLEAN",
+          "nullable": false,
+          "default": null,
+          "comment": "True if repository is a GitHub fork"
+        },
+        {
+          "name": "created_at",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "ISO-8601 UTC repository creation timestamp"
+        },
+        {
+          "name": "pushed_at",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "ISO-8601 UTC timestamp of most recent Git push"
+        },
+        {
+          "name": "topics_json",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "JSON array of lowercase GitHub topic tags on the repository"
+        },
+        {
+          "name": "discovery_source",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Provenance: github_topic or registry_backfill"
+        },
+        {
+          "name": "updated_at",
+          "type": "DATETIME",
+          "nullable": false,
+          "default": null,
+          "comment": "UTC timestamp of last metadata refresh"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ix_silver_repo_full_name_lower",
+          "def": "CREATE UNIQUE INDEX ix_silver_repo_full_name_lower ON silver_repo (full_name_lower)",
+          "table": "silver_repo",
+          "columns": [
+            "full_name_lower"
+          ],
+          "comment": ""
+        },
+        {
+          "name": "ix_silver_repo_full_name",
+          "def": "CREATE INDEX ix_silver_repo_full_name ON silver_repo (full_name)",
+          "table": "silver_repo",
+          "columns": [
+            "full_name"
+          ],
+          "comment": ""
+        },
+        {
+          "name": "ix_silver_repo_stars",
+          "def": "CREATE INDEX ix_silver_repo_stars ON silver_repo (stars)",
+          "table": "silver_repo",
+          "columns": [
+            "stars"
+          ],
+          "comment": ""
+        },
+        {
+          "name": "ix_silver_repo_discovery_source",
+          "def": "CREATE INDEX ix_silver_repo_discovery_source ON silver_repo (discovery_source)",
+          "table": "silver_repo",
+          "columns": [
+            "discovery_source"
+          ],
+          "comment": ""
+        }
+      ],
+      "constraints": [
+        {
+          "name": "pk_silver_repo",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (id)",
+          "table": "silver_repo",
+          "referenced_table": null,
+          "columns": [
+            "id"
+          ],
+          "referenced_columns": [],
+          "comment": ""
+        },
+        {
+          "name": "ix_silver_repo_full_name_lower",
+          "type": "UNIQUE",
+          "def": "UNIQUE (full_name_lower)",
+          "table": "silver_repo",
+          "referenced_table": null,
+          "columns": [
+            "full_name_lower"
+          ],
+          "referenced_columns": [],
+          "comment": ""
+        }
+      ],
+      "triggers": [],
+      "def": "CREATE TABLE silver_repo (\n\tid INTEGER NOT NULL, \n\tfull_name VARCHAR NOT NULL, \n\tfull_name_lower VARCHAR NOT NULL, \n\tdescription VARCHAR NOT NULL, \n\tstars INTEGER NOT NULL, \n\tforks INTEGER NOT NULL, \n\topen_issues INTEGER NOT NULL, \n\tlanguage VARCHAR NOT NULL, \n\tlicense_spdx VARCHAR NOT NULL, \n\thomepage VARCHAR NOT NULL, \n\turl VARCHAR NOT NULL, \n\tis_archived BOOLEAN NOT NULL, \n\tis_fork BOOLEAN NOT NULL, \n\tcreated_at VARCHAR NOT NULL, \n\tpushed_at VARCHAR NOT NULL, \n\ttopics_json VARCHAR NOT NULL, \n\tdiscovery_source VARCHAR NOT NULL, \n\tupdated_at DATETIME NOT NULL, \n\tCONSTRAINT pk_silver_repo PRIMARY KEY (id)\n)"
+    },
+    {
+      "name": "silver_repo_readme",
+      "type": "TABLE",
+      "comment": "Vertically partitioned repository README markdown cache (capped at 150 KB per repo).",
+      "columns": [
+        {
+          "name": "repo_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": null,
+          "comment": "Foreign key to silver_repo.id"
+        },
+        {
+          "name": "readme_sha",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "16-char SHA-256 prefix of the stored README text for change tracking"
+        },
+        {
+          "name": "readme_chars",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": null,
+          "comment": "True untruncated character length of the upstream README"
+        },
+        {
+          "name": "readme_text",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Raw UTF-8 README markdown (truncated cleanly at 150,000 chars if larger)"
+        },
+        {
+          "name": "fetched_at",
+          "type": "DATETIME",
+          "nullable": false,
+          "default": null,
+          "comment": "UTC timestamp when README markdown was fetched"
+        }
+      ],
+      "indexes": [],
+      "constraints": [
+        {
+          "name": "pk_silver_repo_readme",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (repo_id)",
+          "table": "silver_repo_readme",
+          "referenced_table": null,
+          "columns": [
+            "repo_id"
+          ],
+          "referenced_columns": [],
+          "comment": ""
+        },
+        {
+          "name": "fk_silver_repo_readme_repo_id_silver_repo_id",
+          "type": "FOREIGN KEY",
+          "def": "FOREIGN KEY (repo_id) REFERENCES silver_repo (id) ON UPDATE NO ACTION ON DELETE NO ACTION",
+          "table": "silver_repo_readme",
+          "referenced_table": "silver_repo",
+          "columns": [
+            "repo_id"
+          ],
+          "referenced_columns": [
+            "id"
+          ],
+          "comment": ""
+        }
+      ],
+      "triggers": [],
+      "def": "CREATE TABLE silver_repo_readme (\n\trepo_id INTEGER NOT NULL, \n\treadme_sha VARCHAR NOT NULL, \n\treadme_chars INTEGER NOT NULL, \n\treadme_text VARCHAR NOT NULL, \n\tfetched_at DATETIME NOT NULL, \n\tCONSTRAINT pk_silver_repo_readme PRIMARY KEY (repo_id), \n\tCONSTRAINT fk_silver_repo_readme_repo_id_silver_repo FOREIGN KEY(repo_id) REFERENCES silver_repo (id)\n)"
+    },
+    {
+      "name": "silver_repo_topic",
+      "type": "TABLE",
+      "comment": "Many-to-many join table linking SilverRepo to SilverTopic with discovery provenance.",
+      "columns": [
+        {
+          "name": "repo_id",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": null,
+          "comment": "Foreign key to silver_repo.id"
+        },
+        {
+          "name": "topic_name",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Foreign key to silver_topic.name"
+        },
+        {
+          "name": "source",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Discovery edge provenance (seed:<topic>, harvest:<topic>, or registry_backfill)"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "sqlite_autoindex_silver_repo_topic_1",
+          "def": "CREATE UNIQUE INDEX sqlite_autoindex_silver_repo_topic_1 ON silver_repo_topic (repo_id, topic_name, source)",
+          "table": "silver_repo_topic",
+          "columns": [
+            "repo_id",
+            "topic_name",
+            "source"
+          ],
+          "comment": ""
+        }
+      ],
+      "constraints": [
+        {
+          "name": "pk_silver_repo_topic",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (repo_id, topic_name, source)",
+          "table": "silver_repo_topic",
+          "referenced_table": null,
+          "columns": [
+            "repo_id",
+            "topic_name",
+            "source"
+          ],
+          "referenced_columns": [],
+          "comment": ""
+        },
+        {
+          "name": "fk_silver_repo_topic_topic_name_silver_topic_name",
+          "type": "FOREIGN KEY",
+          "def": "FOREIGN KEY (topic_name) REFERENCES silver_topic (name) ON UPDATE NO ACTION ON DELETE NO ACTION",
+          "table": "silver_repo_topic",
+          "referenced_table": "silver_topic",
+          "columns": [
+            "topic_name"
+          ],
+          "referenced_columns": [
+            "name"
+          ],
+          "comment": ""
+        },
+        {
+          "name": "fk_silver_repo_topic_repo_id_silver_repo_id",
+          "type": "FOREIGN KEY",
+          "def": "FOREIGN KEY (repo_id) REFERENCES silver_repo (id) ON UPDATE NO ACTION ON DELETE NO ACTION",
+          "table": "silver_repo_topic",
+          "referenced_table": "silver_repo",
+          "columns": [
+            "repo_id"
+          ],
+          "referenced_columns": [
+            "id"
+          ],
+          "comment": ""
+        }
+      ],
+      "triggers": [],
+      "def": "CREATE TABLE silver_repo_topic (\n\trepo_id INTEGER NOT NULL, \n\ttopic_name VARCHAR NOT NULL, \n\tsource VARCHAR NOT NULL, \n\tCONSTRAINT pk_silver_repo_topic PRIMARY KEY (repo_id, topic_name, source), \n\tCONSTRAINT fk_silver_repo_topic_repo_id_silver_repo FOREIGN KEY(repo_id) REFERENCES silver_repo (id), \n\tCONSTRAINT fk_silver_repo_topic_topic_name_silver_topic FOREIGN KEY(topic_name) REFERENCES silver_topic (name)\n)"
+    },
+    {
+      "name": "silver_topic",
+      "type": "TABLE",
+      "comment": "Canonical GitHub topic with 4-stage pruning governance and statistical specificity metrics.",
+      "columns": [
+        {
+          "name": "name",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Canonical lowercase GitHub topic slug"
+        },
+        {
+          "name": "display_name",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Human-readable GitHub Explore topic display title"
+        },
+        {
+          "name": "featured",
+          "type": "BOOLEAN",
+          "nullable": false,
+          "default": null,
+          "comment": "True if marked featured in GitHub Topics index"
+        },
+        {
+          "name": "curated",
+          "type": "BOOLEAN",
+          "nullable": false,
+          "default": null,
+          "comment": "True if curated in github/explore"
+        },
+        {
+          "name": "search_score",
+          "type": "FLOAT",
+          "nullable": false,
+          "default": null,
+          "comment": "Highest GitHub /search/topics relevance score observed"
+        },
+        {
+          "name": "description",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Short topic description from GitHub Topics index"
+        },
+        {
+          "name": "matched_query",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Seed search query that achieved the highest relevance score"
+        },
+        {
+          "name": "cooccurrence_count",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": null,
+          "comment": "Count of distinct seed-harvested agent repos tagged with this topic"
+        },
+        {
+          "name": "seed_breadth",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": null,
+          "comment": "Count of distinct seed hubs where this topic co-occurred"
+        },
+        {
+          "name": "median_stars",
+          "type": "FLOAT",
+          "nullable": false,
+          "default": null,
+          "comment": "Median GitHub star count of co-occurring seed repositories"
+        },
+        {
+          "name": "total_log_stars",
+          "type": "FLOAT",
+          "nullable": false,
+          "default": null,
+          "comment": "Sum of log1p(stars) across co-occurring seed repositories"
+        },
+        {
+          "name": "recent_repo_share",
+          "type": "FLOAT",
+          "nullable": false,
+          "default": null,
+          "comment": "Fraction of co-occurring repos pushed within the last 180 days"
+        },
+        {
+          "name": "repo_count",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": "Global active non-fork GitHub repository count for this topic"
+        },
+        {
+          "name": "smoothed_precision",
+          "type": "FLOAT",
+          "nullable": true,
+          "default": null,
+          "comment": "Bayesian-smoothed agent concentration: cooccurrence / (repo_count + 50)"
+        },
+        {
+          "name": "log_lift",
+          "type": "FLOAT",
+          "nullable": true,
+          "default": null,
+          "comment": "Log-lift concentration proxy: log((cooccurrence + 1) / (repo_count + 50))"
+        },
+        {
+          "name": "sample_agent_precision",
+          "type": "FLOAT",
+          "nullable": true,
+          "default": null,
+          "comment": "Stage-4 top-10 repo audit share matching core agent lexicon/allowlist"
+        },
+        {
+          "name": "lexicon_match",
+          "type": "BOOLEAN",
+          "nullable": false,
+          "default": null,
+          "comment": "True if topic slug or description matches core AI-agent regex roots"
+        },
+        {
+          "name": "signal_score",
+          "type": "FLOAT",
+          "nullable": false,
+          "default": null,
+          "comment": "Normalized 4-factor co-occurrence signal score in [0, 1]"
+        },
+        {
+          "name": "status",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Pruning governance state: candidate, keep, review, or pruned"
+        },
+        {
+          "name": "prune_reason",
+          "type": "VARCHAR",
+          "nullable": false,
+          "default": null,
+          "comment": "Auditable machine-readable reason when status is pruned or review"
+        },
+        {
+          "name": "updated_at",
+          "type": "DATETIME",
+          "nullable": false,
+          "default": null,
+          "comment": "UTC timestamp of last metric or status update"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ix_silver_topic_status",
+          "def": "CREATE INDEX ix_silver_topic_status ON silver_topic (status)",
+          "table": "silver_topic",
+          "columns": [
+            "status"
+          ],
+          "comment": ""
+        },
+        {
+          "name": "sqlite_autoindex_silver_topic_1",
+          "def": "CREATE UNIQUE INDEX sqlite_autoindex_silver_topic_1 ON silver_topic (name)",
+          "table": "silver_topic",
+          "columns": [
+            "name"
+          ],
+          "comment": ""
+        }
+      ],
+      "constraints": [
+        {
+          "name": "pk_silver_topic",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (name)",
+          "table": "silver_topic",
+          "referenced_table": null,
+          "columns": [
+            "name"
+          ],
+          "referenced_columns": [],
+          "comment": ""
+        }
+      ],
+      "triggers": [],
+      "def": "CREATE TABLE silver_topic (\n\tname VARCHAR NOT NULL, \n\tdisplay_name VARCHAR NOT NULL, \n\tfeatured BOOLEAN NOT NULL, \n\tcurated BOOLEAN NOT NULL, \n\tsearch_score FLOAT NOT NULL, \n\tdescription VARCHAR NOT NULL, \n\tmatched_query VARCHAR NOT NULL, \n\tcooccurrence_count INTEGER NOT NULL, \n\tseed_breadth INTEGER NOT NULL, \n\tmedian_stars FLOAT NOT NULL, \n\ttotal_log_stars FLOAT NOT NULL, \n\trecent_repo_share FLOAT NOT NULL, \n\trepo_count INTEGER, \n\tsmoothed_precision FLOAT, \n\tlog_lift FLOAT, \n\tsample_agent_precision FLOAT, \n\tlexicon_match BOOLEAN NOT NULL, \n\tsignal_score FLOAT NOT NULL, \n\tstatus VARCHAR NOT NULL, \n\tprune_reason VARCHAR NOT NULL, \n\tupdated_at DATETIME NOT NULL, \n\tCONSTRAINT pk_silver_topic PRIMARY KEY (name)\n)"
+    },
+    {
+      "name": "v_category_summary",
+      "type": "VIEW",
+      "comment": "Analytical Gold/Silver SQL view",
+      "columns": [
+        {
+          "name": "primary_category",
+          "type": "VARCHAR",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "repo_count",
+          "type": "TEXT",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "official_repos",
+          "type": "TEXT",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "active_90d_repos",
+          "type": "TEXT",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "avg_stars",
+          "type": "TEXT",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "max_stars",
+          "type": "TEXT",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "total_downloads",
+          "type": "TEXT",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        }
+      ],
+      "indexes": [],
+      "constraints": [],
+      "triggers": [],
+      "def": "CREATE VIEW v_category_summary AS \n            SELECT primary_category,\n                   COUNT(*) AS repo_count,\n                   SUM(CASE WHEN has_official_listing THEN 1 ELSE 0 END) AS official_repos,\n                   SUM(CASE WHEN is_active_90d THEN 1 ELSE 0 END) AS active_90d_repos,\n                   ROUND(AVG(stars), 1) AS avg_stars,\n                   MAX(stars) AS max_stars,\n                   SUM(total_downloads) AS total_downloads\n            FROM gold_agent_repo_mart\n            GROUP BY primary_category\n            ORDER BY repo_count DESC"
+    },
+    {
+      "name": "v_daily_ecosystem_trend",
+      "type": "VIEW",
+      "comment": "Analytical Gold/Silver SQL view",
+      "columns": [
+        {
+          "name": "snapshot_date",
+          "type": "VARCHAR",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "repos_total",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "active_90d_repos",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "official_repos",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "readmes_cached",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "listings_total",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "gap_repos",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "total_stars",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "total_downloads",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "median_stars",
+          "type": "FLOAT",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "built_at",
+          "type": "DATETIME",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        }
+      ],
+      "indexes": [],
+      "constraints": [],
+      "triggers": [],
+      "def": "CREATE VIEW v_daily_ecosystem_trend AS \n            SELECT snapshot_date, repos_total, active_90d_repos, official_repos, readmes_cached,\n                   listings_total, gap_repos, total_stars, total_downloads, median_stars, built_at\n            FROM gold_daily_ecosystem_snapshot\n            ORDER BY snapshot_date DESC"
+    },
+    {
+      "name": "v_glama_attribution",
+      "type": "VIEW",
+      "comment": "Analytical Gold/Silver SQL view",
+      "columns": [
+        {
+          "name": "full_name",
+          "type": "VARCHAR",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "stars",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "primary_category",
+          "type": "VARCHAR",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "glama_urls_json",
+          "type": "VARCHAR",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        }
+      ],
+      "indexes": [],
+      "constraints": [],
+      "triggers": [],
+      "def": "CREATE VIEW v_glama_attribution AS \n            SELECT g.full_name, g.stars, g.primary_category, g.glama_urls_json\n            FROM gold_agent_repo_mart g\n            WHERE g.glama_urls_json != '[]'\n            ORDER BY g.stars DESC"
+    },
+    {
+      "name": "v_pipeline_health",
+      "type": "VIEW",
+      "comment": "Analytical Gold/Silver SQL view",
+      "columns": [
+        {
+          "name": "run_id",
+          "type": "VARCHAR",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "runtime",
+          "type": "VARCHAR",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "status",
+          "type": "VARCHAR",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "duration_s",
+          "type": "FLOAT",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "repos_total",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "listings_total",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "topics_approved",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "readmes_cached",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "dq_passed",
+          "type": "BOOLEAN",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "finished_at",
+          "type": "DATETIME",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        }
+      ],
+      "indexes": [],
+      "constraints": [],
+      "triggers": [],
+      "def": "CREATE VIEW v_pipeline_health AS \n            SELECT run_id, runtime, status, duration_s, repos_total, listings_total,\n                   topics_approved, readmes_cached, dq_passed, finished_at\n            FROM bronze_pipeline_run\n            ORDER BY started_at DESC\n            LIMIT 30"
+    },
+    {
+      "name": "v_repo_momentum",
+      "type": "VIEW",
+      "comment": "Analytical Gold/Silver SQL view",
+      "columns": [
+        {
+          "name": "full_name",
+          "type": "VARCHAR",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "primary_category",
+          "type": "VARCHAR",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "baseline_date",
+          "type": "TEXT",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "latest_date",
+          "type": "TEXT",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "days_observed",
+          "type": "TEXT",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "stars",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "stars_delta",
+          "type": "TEXT",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "total_downloads",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "downloads_delta",
+          "type": "TEXT",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "rank_overall",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "rank_delta",
+          "type": "TEXT",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "score_delta",
+          "type": "TEXT",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        }
+      ],
+      "indexes": [],
+      "constraints": [],
+      "triggers": [],
+      "def": "CREATE VIEW v_repo_momentum AS \n            WITH latest_snap AS (\n                SELECT MAX(snapshot_date) AS max_date FROM gold_daily_repo_snapshot\n            ), bounds AS (\n                SELECT s.repo_id,\n                       MAX(s.snapshot_date) AS latest_date,\n                       MIN(s.snapshot_date) AS baseline_date,\n                       COUNT(*) AS days_observed\n                FROM gold_daily_repo_snapshot s\n                INNER JOIN gold_agent_repo_mart g ON g.repo_id = s.repo_id\n                WHERE s.snapshot_date >= date((SELECT max_date FROM latest_snap), '-7 days')\n                GROUP BY s.repo_id\n                HAVING MAX(s.snapshot_date) = (SELECT max_date FROM latest_snap)\n            )\n            SELECT cur.full_name, cur.primary_category,\n                   b.baseline_date, b.latest_date, b.days_observed,\n                   cur.stars,\n                   (cur.stars - base.stars) AS stars_delta,\n                   cur.total_downloads,\n                   (cur.total_downloads - base.total_downloads) AS downloads_delta,\n                   cur.rank_overall,\n                   (base.rank_overall - cur.rank_overall) AS rank_delta,\n                   ROUND(cur.ecosystem_score - base.ecosystem_score, 4) AS score_delta\n            FROM bounds b\n            INNER JOIN gold_daily_repo_snapshot cur\n                ON cur.repo_id = b.repo_id AND cur.snapshot_date = b.latest_date\n            INNER JOIN gold_daily_repo_snapshot base\n                ON base.repo_id = b.repo_id AND base.snapshot_date = b.baseline_date\n            ORDER BY stars_delta DESC, cur.stars DESC"
+    },
+    {
+      "name": "v_repos_with_readmes",
+      "type": "VIEW",
+      "comment": "Analytical Gold/Silver SQL view",
+      "columns": [
+        {
+          "name": "repo_id",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "full_name",
+          "type": "VARCHAR",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "primary_category",
+          "type": "VARCHAR",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "stars",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "ecosystem_score",
+          "type": "FLOAT",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "readme_chars",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "readme_text",
+          "type": "VARCHAR",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        }
+      ],
+      "indexes": [],
+      "constraints": [],
+      "triggers": [],
+      "def": "CREATE VIEW v_repos_with_readmes AS \n            SELECT g.repo_id, g.full_name, g.primary_category, g.stars, g.ecosystem_score,\n                   r.readme_chars, r.readme_text\n            FROM gold_agent_repo_mart g\n            INNER JOIN silver_repo_readme r ON g.repo_id = r.repo_id\n            ORDER BY g.ecosystem_score DESC"
+    },
+    {
+      "name": "v_source_coverage",
+      "type": "VIEW",
+      "comment": "Analytical Gold/Silver SQL view",
+      "columns": [
+        {
+          "name": "source",
+          "type": "VARCHAR",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "listing_type",
+          "type": "VARCHAR",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "listings",
+          "type": "TEXT",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "unique_github_repos",
+          "type": "TEXT",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "official_listings",
+          "type": "TEXT",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "total_downloads",
+          "type": "TEXT",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        }
+      ],
+      "indexes": [],
+      "constraints": [],
+      "triggers": [],
+      "def": "CREATE VIEW v_source_coverage AS \n            SELECT source, listing_type,\n                   COUNT(*) AS listings,\n                   COUNT(DISTINCT CASE WHEN github_full_name_lower != '' THEN github_full_name_lower END) AS unique_github_repos,\n                   SUM(CASE WHEN is_official THEN 1 ELSE 0 END) AS official_listings,\n                   SUM(downloads) AS total_downloads\n            FROM silver_registry_listing\n            GROUP BY source, listing_type\n            ORDER BY listings DESC"
+    },
+    {
+      "name": "v_top_agent_repos",
+      "type": "VIEW",
+      "comment": "Analytical Gold/Silver SQL view",
+      "columns": [
+        {
+          "name": "full_name",
+          "type": "VARCHAR",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "primary_category",
+          "type": "VARCHAR",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "stars",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "stars_per_day",
+          "type": "FLOAT",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "stars_delta_7d",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "rank_delta_7d",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "is_new_7d",
+          "type": "BOOLEAN",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "fork_ratio",
+          "type": "FLOAT",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "days_since_push",
+          "type": "FLOAT",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "is_active_90d",
+          "type": "BOOLEAN",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "language",
+          "type": "VARCHAR",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "license_spdx",
+          "type": "VARCHAR",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "registry_source_count",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "has_official_listing",
+          "type": "BOOLEAN",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "total_downloads",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "has_readme",
+          "type": "BOOLEAN",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "ecosystem_score",
+          "type": "FLOAT",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "discovery_source",
+          "type": "VARCHAR",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        }
+      ],
+      "indexes": [],
+      "constraints": [],
+      "triggers": [],
+      "def": "CREATE VIEW v_top_agent_repos AS \n            SELECT full_name, primary_category, stars, stars_per_day, stars_delta_7d, rank_delta_7d,\n                   is_new_7d, fork_ratio, days_since_push, is_active_90d, language, license_spdx,\n                   registry_source_count, has_official_listing, total_downloads, has_readme,\n                   ecosystem_score, discovery_source\n            FROM gold_agent_repo_mart\n            ORDER BY ecosystem_score DESC, stars DESC"
+    },
+    {
+      "name": "v_trending_repos",
+      "type": "VIEW",
+      "comment": "Analytical Gold/Silver SQL view",
+      "columns": [
+        {
+          "name": "full_name",
+          "type": "VARCHAR",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "primary_category",
+          "type": "VARCHAR",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "stars",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "stars_per_day",
+          "type": "FLOAT",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "stars_delta_7d",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "rank_delta_7d",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "is_new_7d",
+          "type": "BOOLEAN",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "fork_ratio",
+          "type": "FLOAT",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "age_days",
+          "type": "FLOAT",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "days_since_push",
+          "type": "FLOAT",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "language",
+          "type": "VARCHAR",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "registry_source_count",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "has_official_listing",
+          "type": "BOOLEAN",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "ecosystem_score",
+          "type": "FLOAT",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        }
+      ],
+      "indexes": [],
+      "constraints": [],
+      "triggers": [],
+      "def": "CREATE VIEW v_trending_repos AS \n            SELECT full_name, primary_category, stars, stars_per_day, stars_delta_7d, rank_delta_7d,\n                   is_new_7d, fork_ratio, age_days, days_since_push, language, registry_source_count,\n                   has_official_listing, ecosystem_score\n            FROM gold_agent_repo_mart\n            WHERE is_active_90d = 1 AND stars >= 50\n            ORDER BY stars_per_day DESC, stars DESC"
+    }
+  ],
+  "relations": [
+    {
+      "table": "gold_agent_repo_mart",
+      "columns": [
+        "repo_id"
+      ],
+      "cardinality": "zero_or_one",
+      "parent_table": "silver_repo",
+      "parent_columns": [
+        "id"
+      ],
+      "parent_cardinality": "exactly_one",
+      "def": "FOREIGN KEY (repo_id) REFERENCES silver_repo (id) ON UPDATE NO ACTION ON DELETE NO ACTION",
+      "virtual": false
+    },
+    {
+      "table": "gold_daily_repo_snapshot",
+      "columns": [
+        "repo_id"
+      ],
+      "cardinality": "zero_or_more",
+      "parent_table": "silver_repo",
+      "parent_columns": [
+        "id"
+      ],
+      "parent_cardinality": "exactly_one",
+      "def": "FOREIGN KEY (repo_id) REFERENCES silver_repo (id) ON UPDATE NO ACTION ON DELETE NO ACTION",
+      "virtual": false
+    },
+    {
+      "table": "silver_registry_listing",
+      "columns": [
+        "source",
+        "external_id"
+      ],
+      "cardinality": "zero_or_one",
+      "parent_table": "bronze_source_payload",
+      "parent_columns": [
+        "source",
+        "external_id"
+      ],
+      "parent_cardinality": "exactly_one",
+      "def": "Bronze-to-Silver lineage from immutable SHA-256 raw payload",
+      "virtual": true
+    },
+    {
+      "table": "silver_registry_listing",
+      "columns": [
+        "github_full_name_lower"
+      ],
+      "cardinality": "zero_or_more",
+      "parent_table": "silver_repo",
+      "parent_columns": [
+        "full_name_lower"
+      ],
+      "parent_cardinality": "zero_or_one",
+      "def": "Logical join on canonical lowercase owner/repo (empty for non-GitHub listings)",
+      "virtual": true
+    },
+    {
+      "table": "silver_repo_readme",
+      "columns": [
+        "repo_id"
+      ],
+      "cardinality": "zero_or_one",
+      "parent_table": "silver_repo",
+      "parent_columns": [
+        "id"
+      ],
+      "parent_cardinality": "exactly_one",
+      "def": "FOREIGN KEY (repo_id) REFERENCES silver_repo (id) ON UPDATE NO ACTION ON DELETE NO ACTION",
+      "virtual": false
+    },
+    {
+      "table": "silver_repo_topic",
+      "columns": [
+        "repo_id"
+      ],
+      "cardinality": "zero_or_more",
+      "parent_table": "silver_repo",
+      "parent_columns": [
+        "id"
+      ],
+      "parent_cardinality": "exactly_one",
+      "def": "FOREIGN KEY (repo_id) REFERENCES silver_repo (id) ON UPDATE NO ACTION ON DELETE NO ACTION",
+      "virtual": false
+    },
+    {
+      "table": "silver_repo_topic",
+      "columns": [
+        "topic_name"
+      ],
+      "cardinality": "zero_or_more",
+      "parent_table": "silver_topic",
+      "parent_columns": [
+        "name"
+      ],
+      "parent_cardinality": "exactly_one",
+      "def": "FOREIGN KEY (topic_name) REFERENCES silver_topic (name) ON UPDATE NO ACTION ON DELETE NO ACTION",
+      "virtual": false
+    }
+  ],
+  "functions": [],
+  "driver": {
+    "name": "sqlite",
+    "database_version": "3.55.0",
+    "meta": {
+      "current_schema": "main"
+    }
+  }
+}
