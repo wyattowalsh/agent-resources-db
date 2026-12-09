@@ -41,6 +41,7 @@ def code_cell(title: str, body: str) -> dict:
 
 def _hero_html(
     *,
+    part_num: int,
     part_label: str,
     title: str,
     subtitle: str,
@@ -52,6 +53,22 @@ def _hero_html(
         f'<span style="background:{bg};border:1px solid {bd};color:{fg};padding:3px 11px;border-radius:999px;font-size:12px;font-weight:700;">{txt}</span>'
         for txt, bg, bd, fg in pills
     )
+    series_items = [
+        (1, "Part 1 · EDA &amp; Discovery", "01-ecosystem-eda-discovery.ipynb"),
+        (2, "Part 2 · ML, Networks &amp; Registries", "02-ml-networks-registries.ipynb"),
+        (3, "Part 3 · OSS Semantic &amp; Omni Embeddings", "03-semantic-omni-embeddings.ipynb"),
+    ]
+    nav_pills = []
+    for idx, label, fname in series_items:
+        if idx == part_num:
+            nav_pills.append(
+                f'<span style="background:{accent};color:#ffffff;padding:5px 12px;border-radius:8px;font-size:12px;font-weight:800;">&#9679; {label}</span>'
+            )
+        else:
+            nav_pills.append(
+                f'<a href="{fname}" style="background:rgba(255,255,255,0.10);color:#e2e8f0;border:1px solid rgba(255,255,255,0.22);text-decoration:none;padding:5px 12px;border-radius:8px;font-size:12px;font-weight:600;">{label} &rarr;</a>'
+            )
+    nav_html = "\n      ".join(nav_pills)
     card_html = "\n    ".join(
         f'<div style="background:#fff;border:1px solid #e2e8f0;border-left:3px solid {c_acc};border-radius:10px;padding:10px 12px;">'
         f'<div style="font-size:11px;font-weight:800;text-transform:uppercase;color:{c_acc};letter-spacing:0.05em;">{c_title}</div>'
@@ -67,7 +84,10 @@ def _hero_html(
       {pill_html}
     </div>
     <h1 style="margin:0 0 8px 0;font-size:25px;font-weight:800;letter-spacing:-0.025em;color:#ffffff;">{title}</h1>
-    <p style="margin:0;font-size:14px;line-height:1.6;color:#cbd5e1;max-width:920px;">{subtitle}</p>
+    <p style="margin:0 0 14px 0;font-size:14px;line-height:1.6;color:#cbd5e1;max-width:920px;">{subtitle}</p>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+      {nav_html}
+    </div>
   </div>
   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;padding:14px 20px;background:#f8fafc;border-top:1px solid #e2e8f0;color:#0f172a;">
     {card_html}
@@ -269,6 +289,7 @@ display(HTML(
 NB1_CELLS = [
     md_cell(
         _hero_html(
+            part_num=1,
             part_label="Part 1 of 3 · Fast CPU EDA",
             title="AI Agent Ecosystem — EDA, Statistical Tests &amp; Discovery Atlas",
             subtitle=(
@@ -560,6 +581,7 @@ if listings_df.height > 0 and "package_registry" in listings_df.columns:
 NB2_CELLS = [
     md_cell(
         _hero_html(
+            part_num=2,
             part_label="Part 2 of 3 · ML, Networks & Governance",
             title="AI Agent Ecosystem — ML Archetypes, Registry Overlap, Topic Networks &amp; NLP",
             subtitle=(
@@ -892,6 +914,7 @@ if len(desc_corpus) >= 10:
 NB3_CELLS = [
     md_cell(
         _hero_html(
+            part_num=3,
             part_label="Part 3 of 3 · OSS Semantic & Omni Embeddings",
             title="AI Agent Ecosystem — OSS Semantic &amp; Omni-Modal Embeddings Atlas",
             subtitle=(

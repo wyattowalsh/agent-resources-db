@@ -40,6 +40,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.discover:
         import sqlite3
 
+        if not DB_PATH.exists():
+            print(f"Database not found at {DB_PATH}. Run the pipeline first.", file=sys.stderr)
+            return 2
+
         view_map = {
             "gems": "v_hidden_gems",
             "rising": "v_rising_stars",
@@ -48,7 +52,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         }
         selected = list(view_map.items()) if args.discover == "all" else [(args.discover, view_map[args.discover])]
         out_views: dict[str, list[dict[str, object]]] = {}
-        with sqlite3.connect(DB_PATH) as conn:
+        with sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True) as conn:
             conn.row_factory = sqlite3.Row
             for _key, vname in selected:
                 rows = conn.execute(f"SELECT * FROM {vname} LIMIT ?", (max(1, args.limit),)).fetchall()

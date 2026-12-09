@@ -28,9 +28,9 @@ jobs:
         run: uv run pytest -q
       - name: Validate Kaggle notebooks & schema docs drift (nbformat v4 + DBML/ChartDB/tbls)
         run: |
-          uv run python scripts/build_kaggle_nb.py
-          uv run python scripts/build_analytics_nb.py
+          uv run python -W error scripts/build_kaggle_nb.py
+          uv run python -W error scripts/build_analytics_nb.py
           uv run python scripts/export_schema_docs.py
-          git diff --exit-code kaggle/agent-resources-pipeline.ipynb kaggle/agent-resources-analytics.ipynb docs/schema/
-          uv run python -c "import nbformat; [nbformat.validate(nbformat.read(p, as_version=4)) for p in ('kaggle/agent-resources-pipeline.ipynb', 'kaggle/agent-resources-analytics.ipynb')]; print('Both notebooks nbformat v4 VALID')"
+          git diff --exit-code kaggle/ docs/schema/
+          uv run python -c "import nbformat, pathlib; nbs = sorted(pathlib.Path('kaggle').glob('*.ipynb')); assert len(nbs) == 4; [nbformat.validate(nbformat.read(p, as_version=4)) for p in nbs]; print('All 4 notebooks nbformat v4 VALID:', [p.name for p in nbs])"
 

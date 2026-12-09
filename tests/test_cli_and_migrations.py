@@ -263,3 +263,16 @@ def test_chartdb_export_cli_and_erd_renderer(
     assert "Analytical SQL Views" in erd_html
 
 
+def test_cli_discover_missing_db_exits_cleanly_without_creating_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Running --discover before the DB exists prints an error to stderr and does not create a 0-byte DB."""
+    missing_db = tmp_path / "nonexistent.db"
+    monkeypatch.setattr(cli_mod, "DB_PATH", missing_db)
+    rc = cli_mod.main(["--discover", "gems"])
+    assert rc == 2
+    assert not missing_db.exists()
+    assert "Database not found" in capsys.readouterr().err
+
+
+
