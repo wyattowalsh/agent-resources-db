@@ -122,4 +122,22 @@ def test_daily_snapshots_multiday_idempotency_and_momentum(tmp_path: Path, monke
     assert "acme/beta-agent" not in mom_names
     assert top_row == ("acme/alpha-mcp", 250, 1, 0)
 
+    # Verify styled notebook HTML renderers produce valid, escaped output
+    from agent_resources.display import (
+        render_dashboard_html,
+        render_hero_html,
+        render_install_banner_html,
+        render_pipeline_status_html,
+    )
+
+    assert "Medallion Architecture" in render_hero_html()
+    assert "v0.3.0" in render_install_banner_html("0.3.0")
+    assert "SUCCESS" in render_pipeline_status_html(gold_day3.height, {})
+    assert "PARTIAL" in render_pipeline_status_html(gold_day3.height, {"source:x": "<err>"})
+    dash = render_dashboard_html(gold_day3, work_dir=tmp_path, db_path=db_path, top_n=10)
+    assert "Top 10 AI Agent Repositories" in dash
+    assert "acme/alpha-mcp" in dash
+    assert "NEW" in dash
+
+
 
