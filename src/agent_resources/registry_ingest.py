@@ -380,7 +380,7 @@ MCPTOPLIST_PARQUET_URL = "https://huggingface.co/datasets/BIFF-AI/mcptoplist/res
 )
 def sync_pulsemcp(
     *,
-    max_pages: int | None = 50,
+    max_pages: int | None = None,
     pulsemcp_max_pages: int | None = None,
     ttl_hours: float = 24.0,
     reset_cursors: bool = False,
@@ -392,7 +392,11 @@ def sync_pulsemcp(
     added = 0
     with Session(engine) as session:
         ckey = "pulsemcp:mcptoplist:servers.parquet"
-        if not reset_cursors and is_cache_fresh(session, ckey, ttl_hours=ttl_hours):
+        prev = session.get(BronzeFetchLog, ckey)
+        needs_upgrade = prev is not None and (
+            prev.incomplete_results or (row_cap is None and prev.item_count == 5000)
+        )
+        if not reset_cursors and not needs_upgrade and is_cache_fresh(session, ckey, ttl_hours=ttl_hours):
             return 0
 
         raw_bytes = fetch_bytes(MCPTOPLIST_PARQUET_URL)
@@ -405,6 +409,7 @@ def sync_pulsemcp(
         if "is_active" in df.columns:
             filt = filt & pl.col("is_active").fill_null(True)
         pulse_df = df.filter(filt)
+        total_matching = pulse_df.height
         if "repo_stars_current" in pulse_df.columns:
             pulse_df = pulse_df.sort("repo_stars_current", descending=True, nulls_last=True)
         if row_cap is not None:
@@ -449,7 +454,16 @@ def sync_pulsemcp(
             )
             added += 1
 
-        session.merge(BronzeFetchLog(cache_key=ckey, source="pulsemcp", endpoint=MCPTOPLIST_PARQUET_URL, item_count=added))
+        truncated = row_cap is not None and total_matching > added
+        session.merge(
+            BronzeFetchLog(
+                cache_key=ckey,
+                source="pulsemcp",
+                endpoint=MCPTOPLIST_PARQUET_URL,
+                item_count=added,
+                incomplete_results=truncated,
+            )
+        )
         session.commit()
     logger.info(f"PulseMCP (via BIFF-AI/mcptoplist CC BY 4.0) -> +{added:,} MCP server listings")
     return added
@@ -596,7 +610,10 @@ def sync_mcpso(*, mcpso_max_urls: int = 2000, ttl_hours: float = 24.0, force_ref
                     upsert_bronze(session, "mcpso", slug, "https://mcp.so/sitemap.xml", {"url": surl, "slug": slug})
                     session.merge(SilverRegistryListing(source="mcpso", external_id=slug, listing_type="mcp_server", name=slug, title=slug, canonical_url=surl, repo_url=f"https://github.com/{gh_full}" if gh_full else "", github_full_name_lower=gh_full, updated_at=utcnow()))
                     added += 1
-                session.merge(BronzeFetchLog(cache_key=mcpso_ckey, source="mcpso", endpoint="/sitemap.xml", item_count=added))
+                if added > 0:
+                    session.merge(BronzeFetchLog(cache_key=mcpso_ckey, source="mcpso", endpoint="/sitemap.xml", item_count=added))
+                else:
+                    logger.warning("mcp.so sitemap returned 0 server URLs; skipping TTL cache so next run retries.")
                 session.commit()
             except Exception as e:
                 logger.warning(f"mcp.so discovery skipped ({type(e).__name__}: {e})")
@@ -606,7 +623,7 @@ def sync_mcpso(*, mcpso_max_urls: int = 2000, ttl_hours: float = 24.0, force_ref
 def run_mcp_registries(
     official_max_pages: int | None = 50,
     glama_max_pages: int | None = 50,
-    pulsemcp_max_pages: int | None = 50,
+    pulsemcp_max_pages: int | None = None,
     ttl_hours: float = 24.0,
     reset_cursors: bool = False,
 ) -> None:

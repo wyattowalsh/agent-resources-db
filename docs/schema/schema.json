@@ -1713,6 +1713,87 @@
       "def": "CREATE TABLE silver_topic (\n\tname VARCHAR NOT NULL, \n\tdisplay_name VARCHAR NOT NULL, \n\tfeatured BOOLEAN NOT NULL, \n\tcurated BOOLEAN NOT NULL, \n\tsearch_score FLOAT NOT NULL, \n\tdescription VARCHAR NOT NULL, \n\tmatched_query VARCHAR NOT NULL, \n\tcooccurrence_count INTEGER NOT NULL, \n\tseed_breadth INTEGER NOT NULL, \n\tmedian_stars FLOAT NOT NULL, \n\ttotal_log_stars FLOAT NOT NULL, \n\trecent_repo_share FLOAT NOT NULL, \n\trepo_count INTEGER, \n\tsmoothed_precision FLOAT, \n\tlog_lift FLOAT, \n\tsample_agent_precision FLOAT, \n\tlexicon_match BOOLEAN NOT NULL, \n\tsignal_score FLOAT NOT NULL, \n\tstatus VARCHAR NOT NULL, \n\tprune_reason VARCHAR NOT NULL, \n\tupdated_at DATETIME NOT NULL, \n\tCONSTRAINT pk_silver_topic PRIMARY KEY (name)\n)"
     },
     {
+      "name": "v_category_champions",
+      "type": "VIEW",
+      "comment": "Analytical Gold/Silver SQL view",
+      "columns": [
+        {
+          "name": "primary_category",
+          "type": "VARCHAR",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "category_rank",
+          "type": "TEXT",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "full_name",
+          "type": "VARCHAR",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "stars",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "stars_per_day",
+          "type": "FLOAT",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "registry_source_count",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "has_official_listing",
+          "type": "BOOLEAN",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "total_downloads",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "language",
+          "type": "VARCHAR",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "ecosystem_score",
+          "type": "FLOAT",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        }
+      ],
+      "indexes": [],
+      "constraints": [],
+      "triggers": [],
+      "def": "CREATE VIEW v_category_champions AS \n            WITH ranked AS (\n                SELECT primary_category, full_name, stars, stars_per_day,\n                       registry_source_count, has_official_listing, total_downloads,\n                       language, ecosystem_score,\n                       ROW_NUMBER() OVER (\n                           PARTITION BY primary_category\n                           ORDER BY ecosystem_score DESC, stars DESC\n                       ) AS category_rank\n                FROM gold_agent_repo_mart\n            )\n            SELECT primary_category, category_rank, full_name, stars, stars_per_day,\n                   registry_source_count, has_official_listing, total_downloads,\n                   language, ecosystem_score\n            FROM ranked\n            WHERE category_rank <= 3\n            ORDER BY primary_category ASC, category_rank ASC"
+    },
+    {
       "name": "v_category_summary",
       "type": "VIEW",
       "comment": "Analytical Gold/Silver SQL view",
@@ -1898,6 +1979,196 @@
       "constraints": [],
       "triggers": [],
       "def": "CREATE VIEW v_glama_attribution AS \n            SELECT g.full_name, g.stars, g.primary_category, g.glama_urls_json\n            FROM gold_agent_repo_mart g\n            WHERE g.glama_urls_json != '[]'\n            ORDER BY g.stars DESC"
+    },
+    {
+      "name": "v_hidden_gems",
+      "type": "VIEW",
+      "comment": "Analytical Gold/Silver SQL view",
+      "columns": [
+        {
+          "name": "full_name",
+          "type": "VARCHAR",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "primary_category",
+          "type": "VARCHAR",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "stars",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "stars_per_day",
+          "type": "FLOAT",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "fork_ratio",
+          "type": "FLOAT",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "days_since_push",
+          "type": "FLOAT",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "language",
+          "type": "VARCHAR",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "license_spdx",
+          "type": "VARCHAR",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "registry_source_count",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "has_official_listing",
+          "type": "BOOLEAN",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "total_downloads",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "ecosystem_score",
+          "type": "FLOAT",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "gem_score",
+          "type": "TEXT",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        }
+      ],
+      "indexes": [],
+      "constraints": [],
+      "triggers": [],
+      "def": "CREATE VIEW v_hidden_gems AS \n            SELECT full_name, primary_category, stars, stars_per_day, fork_ratio,\n                   days_since_push, language, license_spdx, registry_source_count,\n                   has_official_listing, total_downloads, ecosystem_score,\n                   ROUND(\n                       0.45 * MIN(stars_per_day / 25.0, 1.0)\n                       + 0.25 * MIN(fork_ratio / 0.25, 1.0)\n                       + 0.20 * MIN(registry_source_count / 3.0, 1.0)\n                       + 0.10 * (CASE WHEN has_official_listing THEN 1.0 ELSE 0.0 END),\n                       4\n                   ) AS gem_score\n            FROM gold_agent_repo_mart\n            WHERE is_active_90d = 1\n              AND has_license = 1\n              AND stars BETWEEN 50 AND 5000\n              AND stars_per_day >= 1.0\n              AND (registry_source_count >= 1 OR total_downloads >= 500 OR fork_ratio >= 0.08)\n            ORDER BY gem_score DESC, stars_per_day DESC, stars DESC"
+    },
+    {
+      "name": "v_mcp_powerhouses",
+      "type": "VIEW",
+      "comment": "Analytical Gold/Silver SQL view",
+      "columns": [
+        {
+          "name": "full_name",
+          "type": "VARCHAR",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "stars",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "total_tools",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "total_remotes",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "registry_source_count",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "has_official_listing",
+          "type": "BOOLEAN",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "total_downloads",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "is_active_90d",
+          "type": "BOOLEAN",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "language",
+          "type": "VARCHAR",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "license_spdx",
+          "type": "VARCHAR",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "ecosystem_score",
+          "type": "FLOAT",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        }
+      ],
+      "indexes": [],
+      "constraints": [],
+      "triggers": [],
+      "def": "CREATE VIEW v_mcp_powerhouses AS \n            SELECT full_name, stars, total_tools, total_remotes,\n                   registry_source_count, has_official_listing, total_downloads,\n                   is_active_90d, language, license_spdx, ecosystem_score\n            FROM gold_agent_repo_mart\n            WHERE (primary_category = 'mcp-server' OR total_tools > 0 OR total_remotes > 0)\n              AND (total_tools > 0 OR total_remotes > 0 OR registry_source_count >= 2)\n            ORDER BY (CASE WHEN total_tools > 0 THEN 1 ELSE 0 END) DESC,\n                     total_tools DESC, total_remotes DESC,\n                     registry_source_count DESC, stars DESC"
     },
     {
       "name": "v_pipeline_health",
@@ -2134,6 +2405,101 @@
       "constraints": [],
       "triggers": [],
       "def": "CREATE VIEW v_repos_with_readmes AS \n            SELECT g.repo_id, g.full_name, g.primary_category, g.stars, g.ecosystem_score,\n                   r.readme_chars, r.readme_text\n            FROM gold_agent_repo_mart g\n            INNER JOIN silver_repo_readme r ON g.repo_id = r.repo_id\n            ORDER BY g.ecosystem_score DESC"
+    },
+    {
+      "name": "v_rising_stars",
+      "type": "VIEW",
+      "comment": "Analytical Gold/Silver SQL view",
+      "columns": [
+        {
+          "name": "full_name",
+          "type": "VARCHAR",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "primary_category",
+          "type": "VARCHAR",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "stars",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "stars_per_day",
+          "type": "FLOAT",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "age_days",
+          "type": "FLOAT",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "days_since_push",
+          "type": "FLOAT",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "fork_ratio",
+          "type": "FLOAT",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "language",
+          "type": "VARCHAR",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "registry_source_count",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "has_official_listing",
+          "type": "BOOLEAN",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "total_downloads",
+          "type": "INTEGER",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        },
+        {
+          "name": "ecosystem_score",
+          "type": "FLOAT",
+          "nullable": true,
+          "default": null,
+          "comment": ""
+        }
+      ],
+      "indexes": [],
+      "constraints": [],
+      "triggers": [],
+      "def": "CREATE VIEW v_rising_stars AS \n            SELECT full_name, primary_category, stars, stars_per_day, age_days,\n                   days_since_push, fork_ratio, language, registry_source_count,\n                   has_official_listing, total_downloads, ecosystem_score\n            FROM gold_agent_repo_mart\n            WHERE is_active_90d = 1\n              AND age_days BETWEEN 1 AND 180\n              AND stars >= 50\n            ORDER BY stars_per_day DESC, stars DESC"
     },
     {
       "name": "v_source_coverage",

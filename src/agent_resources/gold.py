@@ -78,59 +78,59 @@ def active_sources() -> tuple[str, ...]:
 # Register default taxonomy rules (extensible at runtime via register_taxonomy_rule)
 for _rule in (
     TaxonomyRule(
-        category="mcp-server",
+        category="computer-browser-use",
         priority=10,
-        pattern=r"(mcp-server|model-context-protocol|\bmcp\b)",
-        listing_type_triggers=("mcp_server",),
-        description="Model Context Protocol servers, gateways, and MCP tool integrations.",
-    ),
-    TaxonomyRule(
-        category="agent-skills",
-        priority=20,
-        pattern=r"(agent-skill|claude-skill|codex-skill|cursor-skill|openclaw-skill|skill-md|awesome-skills)",
-        listing_type_triggers=("skill",),
-        description="Reusable agent skills, SKILL.md playbooks, and capability packs.",
+        pattern=r"(computer-use|browser-use|browser-agent|gui-agent|cua\b)",
+        description="GUI, desktop, and browser automation agents.",
     ),
     TaxonomyRule(
         category="agent-plugin",
-        priority=30,
-        pattern=r"(agent-plugin|claude-code-plugin|codex-plugin|openclaw-plugin|hermes-plugin)",
+        priority=15,
+        pattern=r"(agent-plugin|claude-code-plugin|claude-plugins|codex-plugin|openclaw-plugin|hermes-plugin)",
         listing_type_triggers=("plugin",),
         description="Installable plugins and marketplace extensions for AI coding/agent platforms.",
     ),
     TaxonomyRule(
+        category="agent-skills",
+        priority=20,
+        pattern=r"(agent-skill|claude-skill|codex-skill|cursor-skill|openclaw-skill|skill-md|awesome-skills|[-/]skills\b)",
+        listing_type_triggers=("skill",),
+        description="Reusable agent skills, SKILL.md playbooks, and capability packs.",
+    ),
+    TaxonomyRule(
         category="agent-harness",
-        priority=40,
+        priority=30,
         pattern=r"(agent-harness|harness-engineering|meta-harness|loop-engineering)",
         description="Execution harnesses, evaluation loops, and sandboxed agent runtimes.",
     ),
     TaxonomyRule(
         category="coding-agent",
-        priority=50,
-        pattern=r"(coding-agent|claude-code|ai-coding|opencode|pi-coding|spec-driven)",
+        priority=35,
+        pattern=r"(coding-agent|claude-code|gemini-cli|codex-cli|ai-coding|opencode|pi-coding|spec-driven)",
         description="Autonomous coding assistants, IDE agents, and software engineering workflows.",
     ),
     TaxonomyRule(
-        category="computer-browser-use",
-        priority=60,
-        pattern=r"(computer-use|browser-use|browser-agent|gui-agent|cua\b)",
-        description="GUI, desktop, and browser automation agents.",
-    ),
-    TaxonomyRule(
         category="memory-context",
-        priority=70,
-        pattern=r"(agent-memory|ai-memory|long-term-memory|context-engineering|agentic-rag)",
+        priority=25,
+        pattern=r"(agent-memory|ai-memory|claude-mem|long-term-memory|context-engineering|agentic-rag)",
         description="Long-term memory layers, context engineering, and agentic RAG stores.",
     ),
     TaxonomyRule(
         category="protocol-a2a",
-        priority=80,
+        priority=45,
         pattern=r"(a2a-protocol|agent2agent|\ba2a\b)",
         description="Agent-to-Agent (A2A) interoperability protocols and multi-agent messaging.",
     ),
     TaxonomyRule(
+        category="mcp-server",
+        priority=50,
+        pattern=r"(mcp-server|model-context-protocol|\bmcp\b)",
+        listing_type_triggers=("mcp_server",),
+        description="Model Context Protocol servers, gateways, and MCP tool integrations.",
+    ),
+    TaxonomyRule(
         category="agent-framework",
-        priority=90,
+        priority=60,
         pattern=r"(agent-framework|multi-agent|agent-orchestration|autonomous-agent)",
         description="General-purpose multi-agent orchestration frameworks and SDKs.",
     ),
@@ -216,9 +216,11 @@ def _metric_license_bonus(df: pl.DataFrame, ctx: dict[str, np.ndarray]) -> np.nd
     return ctx["has_license"]
 
 
-def classify_repo(topics_json: str, desc: str, listing_types: list[str]) -> tuple[str, list[str]]:
+def classify_repo(
+    topics_json: str, desc: str, listing_types: list[str], full_name: str = ""
+) -> tuple[str, list[str]]:
     """Classify a repository into primary and secondary categories using the extensible taxonomy registry."""
-    return classify_with_registry(topics_json, desc, listing_types)
+    return classify_with_registry(topics_json, desc, listing_types, full_name=full_name)
 
 
 def run_data_quality_gates(gold_df: pl.DataFrame) -> dict:
@@ -410,8 +412,14 @@ def build_gold_marts(
     eco_score, extra_metric_cols = compute_metrics_and_score(gold_df, metric_ctx)
 
     primaries, all_cats = [], []
-    for tj, desc, ltypes in zip(gold_df["topics_json"].to_list(), gold_df["description"].to_list(), gold_df["listing_types"].to_list(), strict=True):
-        p, cats = classify_repo(tj, desc, ltypes or [])
+    for fn, tj, desc, ltypes in zip(
+        gold_df["full_name"].to_list(),
+        gold_df["topics_json"].to_list(),
+        gold_df["description"].to_list(),
+        gold_df["listing_types"].to_list(),
+        strict=True,
+    ):
+        p, cats = classify_repo(tj, desc, ltypes or [], full_name=fn)
         primaries.append(p)
         all_cats.append(cats)
 

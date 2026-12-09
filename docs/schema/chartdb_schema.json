@@ -2470,6 +2470,11 @@
   "views": [
     {
       "schema": "",
+      "view_name": "v_category_champions",
+      "view_definition": "CREATE VIEW v_category_champions AS \n            WITH ranked AS (\n                SELECT primary_category, full_name, stars, stars_per_day,\n                       registry_source_count, has_official_listing, total_downloads,\n                       language, ecosystem_score,\n                       ROW_NUMBER() OVER (\n                           PARTITION BY primary_category\n                           ORDER BY ecosystem_score DESC, stars DESC\n                       ) AS category_rank\n                FROM gold_agent_repo_mart\n            )\n            SELECT primary_category, category_rank, full_name, stars, stars_per_day,\n                   registry_source_count, has_official_listing, total_downloads,\n                   language, ecosystem_score\n            FROM ranked\n            WHERE category_rank <= 3\n            ORDER BY primary_category ASC, category_rank ASC"
+    },
+    {
+      "schema": "",
       "view_name": "v_category_summary",
       "view_definition": "CREATE VIEW v_category_summary AS \n            SELECT primary_category,\n                   COUNT(*) AS repo_count,\n                   SUM(CASE WHEN has_official_listing THEN 1 ELSE 0 END) AS official_repos,\n                   SUM(CASE WHEN is_active_90d THEN 1 ELSE 0 END) AS active_90d_repos,\n                   ROUND(AVG(stars), 1) AS avg_stars,\n                   MAX(stars) AS max_stars,\n                   SUM(total_downloads) AS total_downloads\n            FROM gold_agent_repo_mart\n            GROUP BY primary_category\n            ORDER BY repo_count DESC"
     },
@@ -2485,6 +2490,16 @@
     },
     {
       "schema": "",
+      "view_name": "v_hidden_gems",
+      "view_definition": "CREATE VIEW v_hidden_gems AS \n            SELECT full_name, primary_category, stars, stars_per_day, fork_ratio,\n                   days_since_push, language, license_spdx, registry_source_count,\n                   has_official_listing, total_downloads, ecosystem_score,\n                   ROUND(\n                       0.45 * MIN(stars_per_day / 25.0, 1.0)\n                       + 0.25 * MIN(fork_ratio / 0.25, 1.0)\n                       + 0.20 * MIN(registry_source_count / 3.0, 1.0)\n                       + 0.10 * (CASE WHEN has_official_listing THEN 1.0 ELSE 0.0 END),\n                       4\n                   ) AS gem_score\n            FROM gold_agent_repo_mart\n            WHERE is_active_90d = 1\n              AND has_license = 1\n              AND stars BETWEEN 50 AND 5000\n              AND stars_per_day >= 1.0\n              AND (registry_source_count >= 1 OR total_downloads >= 500 OR fork_ratio >= 0.08)\n            ORDER BY gem_score DESC, stars_per_day DESC, stars DESC"
+    },
+    {
+      "schema": "",
+      "view_name": "v_mcp_powerhouses",
+      "view_definition": "CREATE VIEW v_mcp_powerhouses AS \n            SELECT full_name, stars, total_tools, total_remotes,\n                   registry_source_count, has_official_listing, total_downloads,\n                   is_active_90d, language, license_spdx, ecosystem_score\n            FROM gold_agent_repo_mart\n            WHERE (primary_category = 'mcp-server' OR total_tools > 0 OR total_remotes > 0)\n              AND (total_tools > 0 OR total_remotes > 0 OR registry_source_count >= 2)\n            ORDER BY (CASE WHEN total_tools > 0 THEN 1 ELSE 0 END) DESC,\n                     total_tools DESC, total_remotes DESC,\n                     registry_source_count DESC, stars DESC"
+    },
+    {
+      "schema": "",
       "view_name": "v_pipeline_health",
       "view_definition": "CREATE VIEW v_pipeline_health AS \n            SELECT run_id, runtime, status, duration_s, repos_total, listings_total,\n                   topics_approved, readmes_cached, dq_passed, finished_at\n            FROM bronze_pipeline_run\n            ORDER BY started_at DESC\n            LIMIT 30"
     },
@@ -2497,6 +2512,11 @@
       "schema": "",
       "view_name": "v_repos_with_readmes",
       "view_definition": "CREATE VIEW v_repos_with_readmes AS \n            SELECT g.repo_id, g.full_name, g.primary_category, g.stars, g.ecosystem_score,\n                   r.readme_chars, r.readme_text\n            FROM gold_agent_repo_mart g\n            INNER JOIN silver_repo_readme r ON g.repo_id = r.repo_id\n            ORDER BY g.ecosystem_score DESC"
+    },
+    {
+      "schema": "",
+      "view_name": "v_rising_stars",
+      "view_definition": "CREATE VIEW v_rising_stars AS \n            SELECT full_name, primary_category, stars, stars_per_day, age_days,\n                   days_since_push, fork_ratio, language, registry_source_count,\n                   has_official_listing, total_downloads, ecosystem_score\n            FROM gold_agent_repo_mart\n            WHERE is_active_90d = 1\n              AND age_days BETWEEN 1 AND 180\n              AND stars >= 50\n            ORDER BY stars_per_day DESC, stars DESC"
     },
     {
       "schema": "",

@@ -223,15 +223,25 @@ def list_taxonomy_rules() -> list[TaxonomyRule]:
     return [rule for rule, _ in sorted(TAXONOMY_REGISTRY.values(), key=lambda pair: (pair[0].priority, pair[0].category))]
 
 
-def classify_with_registry(topics_json: str, desc: str, listing_types: list[str]) -> tuple[str, list[str]]:
-    """Classify a repository using all registered ``TaxonomyRule`` entries sorted by priority."""
-    text_blob = f"{topics_json} {desc or ''}"
+def classify_with_registry(
+    topics_json: str,
+    desc: str,
+    listing_types: list[str],
+    full_name: str = "",
+) -> tuple[str, list[str]]:
+    """Classify a repository using two-tier identity precedence (repo name + topics before desc/listing triggers)."""
+    identity_blob = f"{full_name or ''} {topics_json or ''}"
+    desc_blob = desc or ""
     ltypes_set = set(listing_types or [])
     ordered = sorted(TAXONOMY_REGISTRY.values(), key=lambda pair: (pair[0].priority, pair[0].category))
-    matched: list[str] = []
+    tier1: list[str] = []
+    tier2: list[str] = []
     for rule, rx in ordered:
-        if rx.search(text_blob) or (ltypes_set and any(t in ltypes_set for t in rule.listing_type_triggers)):
-            matched.append(rule.category)
+        if rx.search(identity_blob):
+            tier1.append(rule.category)
+        elif rx.search(desc_blob) or (ltypes_set and any(t in ltypes_set for t in rule.listing_type_triggers)):
+            tier2.append(rule.category)
+    matched = list(dict.fromkeys([*tier1, *tier2]))
     if not matched:
         return "general-ai-agent", ["general-ai-agent"]
     return matched[0], matched

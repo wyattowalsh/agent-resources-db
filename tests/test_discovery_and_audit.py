@@ -1,0 +1,219 @@
+"""Regression tests for live-run audit fixes, two-tier taxonomy, and discovery views."""
+from __future__ import annotations
+
+import inspect as py_inspect
+import io
+import sqlite3
+from pathlib import Path
+
+import polars as pl
+import pytest
+from sqlmodel import Session
+
+import agent_resources.clients as clients_mod
+import agent_resources.github_ingest as gh_mod
+import agent_resources.gold as gold_mod
+import agent_resources.models as models_mod
+import agent_resources.pipeline as pipe_mod
+import agent_resources.registry_ingest as reg_mod
+from agent_resources.chartdb import render_chartdb_erd_html
+from agent_resources.display import render_dashboard_html
+from agent_resources.gold import build_gold_marts
+from agent_resources.models import (
+    BronzeFetchLog,
+    SilverRegistryListing,
+    SilverRepo,
+    init_and_upgrade_alembic,
+)
+
+
+def _bind_temp_medallion(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    db_path = tmp_path / "agent_resources_medallion.db"
+    alembic_dir = tmp_path / "alembic"
+    for mod in (clients_mod, models_mod, gold_mod, pipe_mod):
+        monkeypatch.setattr(mod, "DB_PATH", db_path, raising=False)
+        monkeypatch.setattr(mod, "WORK_DIR", tmp_path, raising=False)
+        monkeypatch.setattr(mod, "ALEMBIC_DIR", alembic_dir, raising=False)
+    test_engine = models_mod.create_engine(
+        f"sqlite:///{db_path}",
+        connect_args={"check_same_thread": False, "timeout": 30},
+    )
+    for mod in (models_mod, gh_mod, reg_mod, gold_mod):
+        monkeypatch.setattr(mod, "engine", test_engine)
+    return db_path
+
+
+def test_chartdb_erd_uses_valid_html5_arrow_entity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ERD panel must render valid HTML5 numeric arrow entity instead of literal &dashrightarrow;."""
+    db_path = _bind_temp_medallion(tmp_path, monkeypatch)
+    init_and_upgrade_alembic()
+    html_out = render_chartdb_erd_html(db_path=db_path)
+    assert "&dashrightarrow;" not in html_out
+    assert "&#x21E2;" in html_out
+
+
+def test_pulsemcp_uncapped_default_and_auto_upgrades_capped_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """sync_pulsemcp defaults to uncapped ingestion and auto-bypasses stale 5,000-row capped caches."""
+    assert py_inspect.signature(reg_mod.sync_pulsemcp).parameters["max_pages"].default is None
+    assert py_inspect.signature(reg_mod.run_mcp_registries).parameters["pulsemcp_max_pages"].default is None
+
+    _bind_temp_medallion(tmp_path, monkeypatch)
+    init_and_upgrade_alembic()
+    with Session(models_mod.engine) as session:
+        session.add(
+            BronzeFetchLog(
+                cache_key="pulsemcp:mcptoplist:servers.parquet",
+                source="pulsemcp",
+                endpoint="parquet:mcptoplist",
+                http_status=200,
+                item_count=5000,
+                incomplete_results=False,
+            )
+        )
+        session.commit()
+
+    sample_df = pl.DataFrame(
+        {
+            "canonical_server_key": ["alpha-mcp", "beta-mcp", "gamma-mcp"],
+            "name": ["Alpha", "Beta", "Gamma"],
+            "repo_url": ["", "", ""],
+            "repo_stars_current": [100, 200, 300],
+            "on_pulsemcp": [True, True, True],
+            "is_active": [True, True, True],
+            "on_official_mcp_registry": [True, False, False],
+        }
+    )
+    buf = io.BytesIO()
+    sample_df.write_parquet(buf)
+    parquet_bytes = buf.getvalue()
+
+    monkeypatch.setattr(reg_mod, "fetch_bytes", lambda _url: parquet_bytes)
+    added = reg_mod.sync_pulsemcp()
+    assert added == 3
+    with Session(models_mod.engine) as session:
+        log = session.get(BronzeFetchLog, "pulsemcp:mcptoplist:servers.parquet")
+        assert log is not None
+        assert log.item_count == 3
+        assert log.incomplete_results is False
+
+
+def test_mcpso_does_not_cache_zero_item_sitemap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Empty mcp.so sitemap responses must not write a 24h BronzeFetchLog entry."""
+    _bind_temp_medallion(tmp_path, monkeypatch)
+    init_and_upgrade_alembic()
+
+    monkeypatch.setattr(reg_mod, "stealth_get_text", lambda _url: "<urlset></urlset>")
+    added = reg_mod.sync_mcpso(mcpso_max_urls=100)
+    assert added == 0
+    with Session(models_mod.engine) as session:
+        assert session.get(BronzeFetchLog, "mcpso:sitemap") is None
+
+
+def test_two_tier_taxonomy_prefers_repo_identity() -> None:
+    """Repo name & topic identity (Tier 1) must beat incidental mcp_server listing types (Tier 2)."""
+    cases = [
+        ("acme/browser-use", '["browser-use","ai-agent"]', "Autonomous browser agent", ["mcp_server"], "computer-browser-use"),
+        ("acme/claude-plugins-official", '["claude-code"]', "Official plugins", ["mcp_server", "plugin"], "agent-plugin"),
+        ("acme/azure-skills", '["azure"]', "Official skills pack", ["mcp_server", "skill"], "agent-skills"),
+        ("acme/agentic-awesome-skills", '["skills"]', "Curated agentic skills", ["mcp_server", "skill"], "agent-skills"),
+        ("acme/gemini-cli", '["cli","ai"]', "Terminal AI coding agent", ["mcp_server"], "coding-agent"),
+        ("acme/claude-mem", '["claude-code"]', "Persistent agent memory", ["skill"], "memory-context"),
+        ("acme/chrome-devtools-mcp", '["mcp-server","devtools"]', "DevTools MCP server", ["mcp_server"], "mcp-server"),
+    ]
+    for full_name, topics_json, desc, ltypes, expected_primary in cases:
+        primary, cats = gold_mod.classify_repo(topics_json, desc, ltypes, full_name=full_name)
+        assert primary == expected_primary, f"{full_name}: got {primary} (cats={cats}), expected {expected_primary}"
+        assert expected_primary in cats
+
+
+def test_advanced_discovery_views_and_dashboard_tabs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """All 4 new discovery SQL views populate accurately and render in the interactive dashboard tabs."""
+    db_path = _bind_temp_medallion(tmp_path, monkeypatch)
+    init_and_upgrade_alembic()
+    with Session(models_mod.engine) as session:
+        session.add(
+            SilverRepo(
+                id=101,
+                full_name="acme/fast-mcp-tools",
+                full_name_lower="acme/fast-mcp-tools",
+                description="High-velocity MCP server",
+                stars=850,
+                forks=140,
+                language="TypeScript",
+                license_spdx="MIT",
+                created_at="2026-10-15T00:00:00Z",
+                pushed_at="2026-12-08T00:00:00Z",
+                topics_json='["mcp-server"]',
+            )
+        )
+        session.add(
+            SilverRepo(
+                id=102,
+                full_name="acme/browser-use",
+                full_name_lower="acme/browser-use",
+                description="Autonomous browser agent",
+                stars=45000,
+                forks=5000,
+                language="Python",
+                license_spdx="MIT",
+                created_at="2024-11-01T00:00:00Z",
+                pushed_at="2026-12-08T00:00:00Z",
+                topics_json='["browser-use","ai-agent"]',
+            )
+        )
+        session.add(
+            SilverRegistryListing(
+                source="official_mcp",
+                external_id="acme/fast-mcp-tools",
+                listing_type="mcp_server",
+                name="fast-mcp-tools",
+                github_full_name_lower="acme/fast-mcp-tools",
+                tools_count=18,
+                remotes_count=2,
+                downloads=12000,
+                is_official=True,
+            )
+        )
+        session.add(
+            SilverRegistryListing(
+                source="glama",
+                external_id="glama-fast-mcp",
+                listing_type="mcp_server",
+                name="fast-mcp-tools",
+                canonical_url="https://glama.ai/mcp/reference",
+                github_full_name_lower="acme/fast-mcp-tools",
+                tools_count=18,
+                is_official=False,
+            )
+        )
+        session.commit()
+
+    gold_df = build_gold_marts()
+    assert gold_df.height == 2
+
+    with sqlite3.connect(db_path) as conn:
+        gems = conn.execute("SELECT full_name, gem_score FROM v_hidden_gems").fetchall()
+        rising = conn.execute("SELECT full_name FROM v_rising_stars").fetchall()
+        champs = conn.execute("SELECT primary_category, full_name FROM v_category_champions").fetchall()
+        mcps = conn.execute("SELECT full_name, total_tools, total_remotes FROM v_mcp_powerhouses").fetchall()
+
+    assert [r[0] for r in gems] == ["acme/fast-mcp-tools"]
+    assert gems[0][1] > 0.0
+    assert [r[0] for r in rising] == ["acme/fast-mcp-tools"]
+    assert ("computer-browser-use", "acme/browser-use") in champs
+    assert ("mcp-server", "acme/fast-mcp-tools") in champs
+    assert mcps == [("acme/fast-mcp-tools", 36, 2)]
+
+    html_out = render_dashboard_html(gold_df, work_dir=tmp_path, db_path=db_path)
+    assert "Discover Awesome Items" in html_out
+    assert "Hidden Gems (1)" in html_out
+    assert "Rising Newcomers (1)" in html_out
+    assert "Category Champions (2)" in html_out
+    assert "MCP Powerhouses (1)" in html_out
+    assert "Top Languages" in html_out
+    assert "Top Licenses" in html_out
+    assert "Day 1 baseline captured" in html_out

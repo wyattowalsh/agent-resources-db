@@ -424,7 +424,7 @@ def _ensure_missing_columns() -> int:
 
 
 def create_analytical_views() -> None:
-    """Refresh 9 ready-to-query SQL views (DROP+CREATE prevents stale schemas; indexes live in SQLModel __table_args__)."""
+    """Refresh 13 ready-to-query SQL views (DROP+CREATE prevents stale schemas; indexes live in SQLModel __table_args__)."""
     views = {
         "v_top_agent_repos": """
             SELECT full_name, primary_category, stars, stars_per_day, stars_delta_7d, rank_delta_7d,
@@ -511,6 +511,60 @@ def create_analytical_views() -> None:
             INNER JOIN gold_daily_repo_snapshot base
                 ON base.repo_id = b.repo_id AND base.snapshot_date = b.baseline_date
             ORDER BY stars_delta DESC, cur.stars DESC""",
+        "v_hidden_gems": """
+            SELECT full_name, primary_category, stars, stars_per_day, fork_ratio,
+                   days_since_push, language, license_spdx, registry_source_count,
+                   has_official_listing, total_downloads, ecosystem_score,
+                   ROUND(
+                       0.45 * MIN(stars_per_day / 25.0, 1.0)
+                       + 0.25 * MIN(fork_ratio / 0.25, 1.0)
+                       + 0.20 * MIN(registry_source_count / 3.0, 1.0)
+                       + 0.10 * (CASE WHEN has_official_listing THEN 1.0 ELSE 0.0 END),
+                       4
+                   ) AS gem_score
+            FROM gold_agent_repo_mart
+            WHERE is_active_90d = 1
+              AND has_license = 1
+              AND stars BETWEEN 50 AND 5000
+              AND stars_per_day >= 1.0
+              AND (registry_source_count >= 1 OR total_downloads >= 500 OR fork_ratio >= 0.08)
+            ORDER BY gem_score DESC, stars_per_day DESC, stars DESC""",
+        "v_rising_stars": """
+            SELECT full_name, primary_category, stars, stars_per_day, age_days,
+                   days_since_push, fork_ratio, language, registry_source_count,
+                   has_official_listing, total_downloads, ecosystem_score
+            FROM gold_agent_repo_mart
+            WHERE is_active_90d = 1
+              AND age_days BETWEEN 1 AND 180
+              AND stars >= 50
+            ORDER BY stars_per_day DESC, stars DESC""",
+        "v_category_champions": """
+            WITH ranked AS (
+                SELECT primary_category, full_name, stars, stars_per_day,
+                       registry_source_count, has_official_listing, total_downloads,
+                       language, ecosystem_score,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY primary_category
+                           ORDER BY ecosystem_score DESC, stars DESC
+                       ) AS category_rank
+                FROM gold_agent_repo_mart
+            )
+            SELECT primary_category, category_rank, full_name, stars, stars_per_day,
+                   registry_source_count, has_official_listing, total_downloads,
+                   language, ecosystem_score
+            FROM ranked
+            WHERE category_rank <= 3
+            ORDER BY primary_category ASC, category_rank ASC""",
+        "v_mcp_powerhouses": """
+            SELECT full_name, stars, total_tools, total_remotes,
+                   registry_source_count, has_official_listing, total_downloads,
+                   is_active_90d, language, license_spdx, ecosystem_score
+            FROM gold_agent_repo_mart
+            WHERE (primary_category = 'mcp-server' OR total_tools > 0 OR total_remotes > 0)
+              AND (total_tools > 0 OR total_remotes > 0 OR registry_source_count >= 2)
+            ORDER BY (CASE WHEN total_tools > 0 THEN 1 ELSE 0 END) DESC,
+                     total_tools DESC, total_remotes DESC,
+                     registry_source_count DESC, stars DESC""",
     }
     with engine.begin() as conn:
         for name, query in views.items():

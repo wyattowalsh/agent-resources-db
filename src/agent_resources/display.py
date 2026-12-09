@@ -28,6 +28,167 @@ def _pill(text: str, bg: str, fg: str) -> str:
     )
 
 
+def _repo_link(full_name: str, official: bool = False) -> str:
+    fn = html.escape(full_name)
+    badge = f' {_pill("Official", "#ede9fe", "#5b21b6")}' if official else ""
+    return (
+        f'<a href="https://github.com/{fn}" target="_blank" '
+        f'style="color:#0f172a;font-weight:700;text-decoration:none;">{fn}</a>{badge}'
+    )
+
+
+def _bar_list_table(counts: dict[str, Any], label_header: str, accent: str) -> str:
+    items = [(str(k), int(v)) for k, v in list(counts.items())[:8] if int(v) > 0]
+    if not items:
+        return '<p style="margin:0;color:#64748b;font-size:12.5px;">No distribution data available.</p>'
+    max_v = max(v for _, v in items)
+    trs = []
+    for name, cnt in items:
+        pct = int(round(100 * cnt / max(max_v, 1)))
+        bar = (
+            '<div style="display:flex;align-items:center;gap:8px;">'
+            '<div style="flex:1;min-width:70px;height:7px;background:#e2e8f0;border-radius:999px;overflow:hidden;">'
+            f'<div style="width:{pct}%;height:100%;background:{accent};border-radius:999px;"></div></div>'
+            f'<span style="font-weight:700;min-width:40px;text-align:right;">{cnt:,}</span></div>'
+        )
+        trs.append(f'<tr><td style="{_TD_STYLE};font-weight:600;">{html.escape(name)}</td><td style="{_TD_STYLE}">{bar}</td></tr>')
+    return (
+        f'<table style="width:100%;border-collapse:collapse;"><thead><tr>'
+        f'<th style="{_TH_STYLE}">{html.escape(label_header)}</th>'
+        f'<th style="{_TH_STYLE}">Repositories</th></tr></thead><tbody>{"".join(trs)}</tbody></table>'
+    )
+
+
+def _discovery_tabs_html(
+    uid: str,
+    gem_rows: list[tuple[Any, ...]],
+    rising_rows: list[tuple[Any, ...]],
+    champ_rows: list[tuple[Any, ...]],
+    mcp_rows: list[tuple[Any, ...]],
+) -> str:
+    """Render interactive 4-tab Discovery Explorer backed by advanced Gold SQL views."""
+    gem_trs = [
+        f'<tr><td style="{_TD_STYLE}">{_repo_link(str(fn), bool(off))}</td>'
+        f'<td style="{_TD_STYLE}">{_pill(str(cat), "#f0fdfa", "#0f766e")}</td>'
+        f'<td style="{_TD_STYLE};text-align:right;font-weight:600;">{int(stars):,}</td>'
+        f'<td style="{_TD_STYLE};text-align:right;">{float(spd):.1f}/d</td>'
+        f'<td style="{_TD_STYLE};text-align:right;">{float(fr) * 100:.1f}%</td>'
+        f'<td style="{_TD_STYLE};text-align:right;">{int(srcs)}</td>'
+        f'<td style="{_TD_STYLE};text-align:right;font-weight:700;color:#0f766e;">{float(gs):.3f}</td></tr>'
+        for fn, cat, stars, spd, fr, srcs, off, _lang, gs in gem_rows
+    ]
+    gem_tbl = (
+        f'<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;"><thead><tr>'
+        f'<th style="{_TH_STYLE}">Repository</th><th style="{_TH_STYLE}">Category</th>'
+        f'<th style="{_TH_STYLE};text-align:right;">Stars</th><th style="{_TH_STYLE};text-align:right;">Velocity</th>'
+        f'<th style="{_TH_STYLE};text-align:right;">Fork Ratio</th><th style="{_TH_STYLE};text-align:right;">Sources</th>'
+        f'<th style="{_TH_STYLE};text-align:right;">Gem Score</th></tr></thead>'
+        f'<tbody>{"".join(gem_trs)}</tbody></table></div>'
+        if gem_trs
+        else '<p style="margin:0;color:#64748b;font-size:13px;">No active licensed mid-size repos (50&ndash;5,000 stars) met hidden-gem criteria in this snapshot.</p>'
+    )
+
+    rising_trs = [
+        f'<tr><td style="{_TD_STYLE}">{_repo_link(str(fn), bool(off))}</td>'
+        f'<td style="{_TD_STYLE}">{_pill(str(cat), "#eff6ff", "#1d4ed8")}</td>'
+        f'<td style="{_TD_STYLE};text-align:right;">{int(round(float(age)))}d</td>'
+        f'<td style="{_TD_STYLE};text-align:right;font-weight:600;">{int(stars):,}</td>'
+        f'<td style="{_TD_STYLE};text-align:right;font-weight:700;color:#0369a1;">{float(spd):.1f}/d</td>'
+        f'<td style="{_TD_STYLE}">{html.escape(str(lang or "-"))}</td>'
+        f'<td style="{_TD_STYLE};text-align:right;">{int(srcs)}</td></tr>'
+        for fn, cat, stars, spd, age, srcs, off, lang in rising_rows
+    ]
+    rising_tbl = (
+        f'<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;"><thead><tr>'
+        f'<th style="{_TH_STYLE}">Repository</th><th style="{_TH_STYLE}">Category</th>'
+        f'<th style="{_TH_STYLE};text-align:right;">Age</th><th style="{_TH_STYLE};text-align:right;">Stars</th>'
+        f'<th style="{_TH_STYLE};text-align:right;">Velocity</th><th style="{_TH_STYLE}">Language</th>'
+        f'<th style="{_TH_STYLE};text-align:right;">Sources</th></tr></thead>'
+        f'<tbody>{"".join(rising_trs)}</tbody></table></div>'
+        if rising_trs
+        else '<p style="margin:0;color:#64748b;font-size:13px;">No active breakout newcomers (&le;180 days old, &ge;50 stars) found in this snapshot.</p>'
+    )
+
+    champ_trs = [
+        f'<tr><td style="{_TD_STYLE}">{_pill(str(cat), "#f0fdfa", "#0f766e")}</td>'
+        f'<td style="{_TD_STYLE};font-weight:700;color:#64748b;">#{int(rk)}</td>'
+        f'<td style="{_TD_STYLE}">{_repo_link(str(fn), bool(off))}</td>'
+        f'<td style="{_TD_STYLE};text-align:right;font-weight:600;">{int(stars):,}</td>'
+        f'<td style="{_TD_STYLE};text-align:right;">{float(spd):.1f}/d</td>'
+        f'<td style="{_TD_STYLE};text-align:right;">{int(srcs)}</td>'
+        f'<td style="{_TD_STYLE};text-align:right;font-weight:700;">{float(es):.3f}</td></tr>'
+        for cat, rk, fn, stars, spd, srcs, off, es in champ_rows
+    ]
+    champ_tbl = (
+        f'<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;"><thead><tr>'
+        f'<th style="{_TH_STYLE}">Category</th><th style="{_TH_STYLE}">Rank</th>'
+        f'<th style="{_TH_STYLE}">Repository</th><th style="{_TH_STYLE};text-align:right;">Stars</th>'
+        f'<th style="{_TH_STYLE};text-align:right;">Velocity</th><th style="{_TH_STYLE};text-align:right;">Sources</th>'
+        f'<th style="{_TH_STYLE};text-align:right;">Eco Score</th></tr></thead>'
+        f'<tbody>{"".join(champ_trs)}</tbody></table></div>'
+        if champ_trs
+        else '<p style="margin:0;color:#64748b;font-size:13px;">No category champions available.</p>'
+    )
+
+    mcp_trs = [
+        f'<tr><td style="{_TD_STYLE}">{_repo_link(str(fn), bool(off))}</td>'
+        f'<td style="{_TD_STYLE};text-align:right;font-weight:600;">{int(stars):,}</td>'
+        f'<td style="{_TD_STYLE};text-align:right;font-weight:700;color:#6d28d9;">{int(tools):,}</td>'
+        f'<td style="{_TD_STYLE};text-align:right;">{int(remotes):,}</td>'
+        f'<td style="{_TD_STYLE};text-align:right;">{int(srcs)}</td>'
+        f'<td style="{_TD_STYLE};text-align:right;">{int(dl):,}</td>'
+        f'<td style="{_TD_STYLE}">{html.escape(str(lang or "-"))}</td></tr>'
+        for fn, stars, tools, remotes, srcs, off, dl, lang in mcp_rows
+    ]
+    mcp_tbl = (
+        f'<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;"><thead><tr>'
+        f'<th style="{_TH_STYLE}">Repository</th><th style="{_TH_STYLE};text-align:right;">Stars</th>'
+        f'<th style="{_TH_STYLE};text-align:right;">MCP Tools</th><th style="{_TH_STYLE};text-align:right;">Remotes</th>'
+        f'<th style="{_TH_STYLE};text-align:right;">Sources</th><th style="{_TH_STYLE};text-align:right;">Downloads</th>'
+        f'<th style="{_TH_STYLE}">Language</th></tr></thead>'
+        f'<tbody>{"".join(mcp_trs)}</tbody></table></div>'
+        if mcp_trs
+        else '<p style="margin:0;color:#64748b;font-size:13px;">No introspected MCP powerhouses found in this snapshot.</p>'
+    )
+
+    tabs = [
+        ("gems", f"Hidden Gems ({len(gem_rows)})", "v_hidden_gems · Active licensed 50–5k★ repos ranked by velocity, fork ratio & registry validation", gem_tbl),
+        ("rising", f"Rising Newcomers ({len(rising_rows)})", "v_rising_stars · Breakout repos created within the last 180 days", rising_tbl),
+        ("champions", f"Category Champions ({len(champ_rows)})", "v_category_champions · Top 3 repositories per taxonomy category", champ_tbl),
+        ("mcp", f"MCP Powerhouses ({len(mcp_rows)})", "v_mcp_powerhouses · Production MCP servers ranked by introspected tools, remotes & adoption", mcp_tbl),
+    ]
+    btns = []
+    panels = []
+    for idx, (tid, label, desc, tbl) in enumerate(tabs):
+        active = idx == 0
+        btn_bg = "#0f766e" if active else "#f1f5f9"
+        btn_fg = "#ffffff" if active else "#334155"
+        btns.append(
+            f'<button type="button" data-tab="{tid}" class="{uid}_tabbtn" '
+            f'style="border:none;cursor:pointer;padding:6px 12px;border-radius:8px;font-size:12px;'
+            f'font-weight:700;background:{btn_bg};color:{btn_fg};">{html.escape(label)}</button>'
+        )
+        disp = "block" if active else "none"
+        panels.append(
+            f'<div data-panel="{tid}" class="{uid}_tabpanel" style="display:{disp};">'
+            f'<div style="font-size:12px;color:#64748b;margin-bottom:8px;">{html.escape(desc)}</div>{tbl}</div>'
+        )
+    tab_js = (
+        f"<script>(function(){{"
+        f"const btns=Array.from(document.querySelectorAll('.{uid}_tabbtn'));"
+        f"const panels=Array.from(document.querySelectorAll('.{uid}_tabpanel'));"
+        f"btns.forEach(b=>b.addEventListener('click',()=>{{"
+        f"const t=b.dataset.tab;"
+        f"btns.forEach(x=>{{const on=x.dataset.tab===t;x.style.background=on?'#0f766e':'#f1f5f9';x.style.color=on?'#ffffff':'#334155';}});"
+        f"panels.forEach(p=>{{p.style.display=p.dataset.panel===t?'block':'none';}});"
+        f"}}));}})();</script>"
+    )
+    return (
+        f'<div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;">{"".join(btns)}</div>'
+        f'{"".join(panels)}{tab_js}'
+    )
+
+
 def _delta_pill(val: int | None, suffix: str = "") -> str:
     if val is None:
         return '<span style="color:#94a3b8;font-size:11px;">&mdash;</span>'
@@ -254,6 +415,26 @@ def render_dashboard_html(
             "SELECT run_id, runtime, status, duration_s, repos_total, listings_total, dq_passed "
             "FROM v_pipeline_health LIMIT 5"
         ).fetchall()
+        gem_rows = conn.execute(
+            "SELECT full_name, primary_category, stars, stars_per_day, fork_ratio, "
+            "registry_source_count, has_official_listing, language, gem_score "
+            "FROM v_hidden_gems LIMIT 15"
+        ).fetchall()
+        rising_rows = conn.execute(
+            "SELECT full_name, primary_category, stars, stars_per_day, age_days, "
+            "registry_source_count, has_official_listing, language "
+            "FROM v_rising_stars LIMIT 15"
+        ).fetchall()
+        champ_rows = conn.execute(
+            "SELECT primary_category, category_rank, full_name, stars, stars_per_day, "
+            "registry_source_count, has_official_listing, ecosystem_score "
+            "FROM v_category_champions LIMIT 30"
+        ).fetchall()
+        mcp_rows = conn.execute(
+            "SELECT full_name, stars, total_tools, total_remotes, registry_source_count, "
+            "has_official_listing, total_downloads, language "
+            "FROM v_mcp_powerhouses LIMIT 15"
+        ).fetchall()
 
     active_90d = int(gold_df.filter(pl.col("is_active_90d")).height) if gold_df.height else 0
     official_n = int(gold_df.filter(pl.col("has_official_listing")).height) if gold_df.height else 0
@@ -354,6 +535,9 @@ def render_dashboard_html(
         f'<tbody>{"".join(eco_trs)}</tbody></table>'
     )
 
+    active_mom_rows = [
+        r for r in mom_rows if int(r[2]) >= 2 or int(r[4]) != 0 or int(r[5]) != 0
+    ]
     mom_trs = [
         f'<tr><td style="{_TD_STYLE}"><a href="https://github.com/{html.escape(str(fn))}" target="_blank" '
         f'style="color:#0f766e;font-weight:600;text-decoration:none;">{html.escape(str(fn))}</a></td>'
@@ -362,8 +546,9 @@ def render_dashboard_html(
         f'<td style="{_TD_STYLE};text-align:right;">{stars:,}</td>'
         f'<td style="{_TD_STYLE}">{_delta_pill(sd, " stars")}</td>'
         f'<td style="{_TD_STYLE}">{_delta_pill(rd)}</td></tr>'
-        for fn, cat, days, stars, sd, rd in mom_rows
+        for fn, cat, days, stars, sd, rd in active_mom_rows
     ]
+    snap_date = html.escape(str(manifest.get("snapshot_date", "")))
     mom_tbl = (
         f'<table style="width:100%;border-collapse:collapse;"><thead><tr>'
         f'<th style="{_TH_STYLE}">Repository</th><th style="{_TH_STYLE}">Category</th>'
@@ -371,7 +556,12 @@ def render_dashboard_html(
         f'<th style="{_TH_STYLE}">Star Delta</th><th style="{_TH_STYLE}">Rank Delta</th></tr></thead>'
         f'<tbody>{"".join(mom_trs)}</tbody></table>'
         if mom_trs
-        else '<p style="margin:0;color:#64748b;font-size:13px;">Momentum deltas populate automatically starting on Day 2.</p>'
+        else (
+            '<div style="padding:12px 14px;background:#f8fafc;border:1px dashed #cbd5e1;border-radius:8px;'
+            'color:#475569;font-size:12.5px;line-height:1.5;">'
+            f'<b>Day 1 baseline captured (UTC {snap_date}).</b> '
+            '7-day star and rank deltas populate automatically once a second UTC day snapshot is recorded.</div>'
+        )
     )
 
     top_trs = []
@@ -464,6 +654,9 @@ def render_dashboard_html(
         f'<span>agent-resources-db v{html.escape(str(manifest.get("package_version", "")))} &middot; Schema v{html.escape(str(manifest.get("schema_version", "")))}</span></div>'
     )
 
+    discovery_html = _discovery_tabs_html(uid, gem_rows, rising_rows, champ_rows, mcp_rows)
+    lang_tbl = _bar_list_table(manifest.get("top_languages", {}), "Language", "linear-gradient(90deg,#0284c7,#38bdf8)")
+    lic_tbl = _bar_list_table(manifest.get("top_licenses", {}), "SPDX License", "linear-gradient(90deg,#7c3aed,#a78bfa)")
     pkg_v = str(manifest.get("package_version", ""))
     art_n = len(manifest.get("artifacts", {}))
     return (
@@ -471,9 +664,14 @@ def render_dashboard_html(
         f'<div style="display:flex;flex-wrap:wrap;gap:10px;">{kpis}</div>'
         + _dq_strip_html(dq, receipt)
         + _section_card(f"Top {top_n} AI Agent Repositories", "Ranked by 7-factor composite ecosystem_score", top_tbl)
+        + _section_card("Discover Awesome Items", "Interactive explorer: Hidden Gems · Rising Newcomers · Category Champions · MCP Powerhouses", discovery_html)
         + '<div style="display:flex;flex-wrap:wrap;gap:14px;">'
         + f'<div style="flex:1.2 1 380px;">{_section_card("Category Distribution", "SQL View: v_category_summary", cat_tbl)}</div>'
         + f'<div style="flex:1 1 320px;">{_section_card("Exported Kaggle Dataset Artifacts", f"pkg v{pkg_v} · {art_n} files", art_tbl)}</div>'
+        + "</div>"
+        + '<div style="display:flex;flex-wrap:wrap;gap:14px;">'
+        + f'<div style="flex:1 1 320px;">{_section_card("Top Languages", "Gold catalog primary language breakdown", lang_tbl)}</div>'
+        + f'<div style="flex:1 1 320px;">{_section_card("Top Licenses", "SPDX license distribution across Gold repos", lic_tbl)}</div>'
         + "</div>"
         + '<div style="display:flex;flex-wrap:wrap;gap:14px;">'
         + f'<div style="flex:1 1 360px;">{_section_card("External Source Coverage", "SQL View: v_source_coverage", src_tbl)}</div>'

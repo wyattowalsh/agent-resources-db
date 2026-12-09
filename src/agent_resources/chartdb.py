@@ -621,7 +621,7 @@ def render_chartdb_erd_html(db_path: Path | None = None) -> str:
         '<span title="Logical lineage (virtual relation in tbls/Liam ERD &amp; DBML)" '
         'style="display:inline-block;background:#f0fdfa;border:1px dashed #5eead4;color:#0f766e;'
         'padding:3px 8px;border-radius:6px;font-size:11px;font-family:ui-monospace,monospace;">'
-        f"{html.escape(str(r['table']))}.{html.escape(','.join(r['columns']))} &dashrightarrow; "
+        f"{html.escape(str(r['table']))}.{html.escape(','.join(r['columns']))} &#x21E2; "
         f"{html.escape(str(r['parent_table']))}.{html.escape(','.join(r['parent_columns']))}</span>"
         for r in tbls_schema.get("relations", [])
         if r.get("virtual")
