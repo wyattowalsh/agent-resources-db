@@ -21,6 +21,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--backfill-n", type=int, default=250, help="Max gap repos to backfill via Core API")
     parser.add_argument("--readme-n", type=int, default=150, help="Max top repos to cache README markdown")
     parser.add_argument("--force", action="store_true", help="Ignore TTL cache and force refetch")
+    parser.add_argument("--publish-kaggle", action="store_true", help="Publish exported artifacts to Kaggle Dataset via kagglehub")
     args = parser.parse_args(argv)
 
     if args.list_plugins:
@@ -40,6 +41,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         backfill_top_n=args.backfill_n,
         readme_top_n=args.readme_n,
         force_refetch=args.force,
+        publish_kaggle_dataset=args.publish_kaggle,
     )
     _gold_df, stage_errors = run_pipeline(cfg)
     return 1 if stage_errors else 0

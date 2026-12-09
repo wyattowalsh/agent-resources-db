@@ -114,6 +114,7 @@ def test_full_offline_pipeline_e2e_with_plugins(tmp_path: Path, monkeypatch: pyt
     monkeypatch.setattr(reg_mod, "gh_get", fake_gh_get)
     monkeypatch.setattr(reg_mod, "gh_get_raw", fake_gh_get_raw)
     monkeypatch.setattr(clients_mod, "GLAMA_API_KEY", "test-key")
+    monkeypatch.setattr(clients_mod, "PULSEMCP_API_KEY", "test-pulse-key")
     monkeypatch.setattr(reg_mod, "SKILLS_SH_SEED_QUERIES", ["agent"])
 
     # Mock external registries
@@ -165,7 +166,7 @@ def test_full_offline_pipeline_e2e_with_plugins(tmp_path: Path, monkeypatch: pyt
                     "package_download_count": 9000,
                 }
             ],
-            "next": None,
+            "metadata": {"nextCursor": ""},
         },
     )
     monkeypatch.setattr(

@@ -11,7 +11,7 @@ import random
 import shutil
 import sqlite3
 import time
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from pathlib import Path
@@ -173,11 +173,13 @@ def get_secret(secret_names: tuple[str, ...], label: str) -> str | None:
 # Pure env-var lookup at import (zero network/secret-client side effects); call resolve_runtime_secrets() in pipeline
 GITHUB_TOKEN: str | None = (os.getenv("GITHUB_TOKEN") or os.getenv("GH_TOKEN") or os.getenv("GITHUB_PAT") or "").strip() or None
 GLAMA_API_KEY: str | None = (os.getenv("GLAMA_API_KEY") or os.getenv("GLAMA_TOKEN") or os.getenv("GLAMA_KEY") or "").strip() or None
+PULSEMCP_API_KEY: str | None = (os.getenv("PULSEMCP_API_KEY") or os.getenv("PULSEMCP_KEY") or "").strip() or None
+PULSEMCP_TENANT_ID: str | None = (os.getenv("PULSEMCP_TENANT_ID") or "").strip() or None
 
 
 def resolve_runtime_secrets() -> tuple[str | None, str | None]:
     """Resolve Kaggle/Colab/env secrets on demand, refresh HTTP headers, and reset stale clients."""
-    global GITHUB_TOKEN, GLAMA_API_KEY
+    global GITHUB_TOKEN, GLAMA_API_KEY, PULSEMCP_API_KEY, PULSEMCP_TENANT_ID
     changed = False
     if not GITHUB_TOKEN:
         if tok := get_secret(("GITHUB_TOKEN", "GH_TOKEN", "GITHUB_PAT"), "GitHub token"):
@@ -187,10 +189,22 @@ def resolve_runtime_secrets() -> tuple[str | None, str | None]:
         if key := get_secret(("GLAMA_API_KEY", "GLAMA_TOKEN", "GLAMA_KEY"), "Glama API key"):
             GLAMA_API_KEY = key
             changed = True
+    if not PULSEMCP_API_KEY:
+        if pkey := get_secret(("PULSEMCP_API_KEY", "PULSEMCP_KEY"), "PulseMCP API key"):
+            PULSEMCP_API_KEY = pkey
+            changed = True
+    if not PULSEMCP_TENANT_ID:
+        if tid := get_secret(("PULSEMCP_TENANT_ID",), "PulseMCP tenant ID"):
+            PULSEMCP_TENANT_ID = tid
+            changed = True
     if GITHUB_TOKEN:
         GH_HEADERS["Authorization"] = f"Bearer {GITHUB_TOKEN}"
     if GLAMA_API_KEY:
         GLAMA_HEADERS["Authorization"] = f"Bearer {GLAMA_API_KEY}"
+    if PULSEMCP_API_KEY:
+        PULSEMCP_HEADERS["X-API-Key"] = PULSEMCP_API_KEY
+    if PULSEMCP_TENANT_ID:
+        PULSEMCP_HEADERS["X-Tenant-ID"] = PULSEMCP_TENANT_ID
     if changed:
         close_all_clients()
     return GITHUB_TOKEN, GLAMA_API_KEY
@@ -468,6 +482,12 @@ if GLAMA_API_KEY:
 
 PUBLIC_JSON_HEADERS = {"Accept": "application/json", "User-Agent": f"agent-resources-medallion/{__version__}"}
 
+PULSEMCP_HEADERS = {"Accept": "application/json", "User-Agent": f"agent-resources-medallion/{__version__}"}
+if PULSEMCP_API_KEY:
+    PULSEMCP_HEADERS["X-API-Key"] = PULSEMCP_API_KEY
+if PULSEMCP_TENANT_ID:
+    PULSEMCP_HEADERS["X-Tenant-ID"] = PULSEMCP_TENANT_ID
+
 
 @retry(retry=retry_if_exception(_is_gh_retryable), wait=WaitGitHubRateLimit(), stop=stop_after_attempt(6), before_sleep=_log_retry, reraise=True)
 def gh_get(path: str, params: dict | None = None) -> dict:
@@ -496,7 +516,9 @@ def glama_get(path: str, params: dict | None = None) -> dict:
 
 @retry(retry=retry_if_exception(_is_registry_retryable), wait=WaitStandardRateLimit(), stop=stop_after_attempt(5), before_sleep=_log_retry, reraise=True)
 def pulsemcp_get(path: str, params: dict | None = None) -> dict:
-    resp = get_http_client("pulsemcp", "https://api.pulsemcp.com", PUBLIC_JSON_HEADERS).get(path, params=params)
+    if not PULSEMCP_API_KEY:
+        raise RuntimeError("PULSEMCP_API_KEY missing.")
+    resp = get_http_client("pulsemcp", "https://api.pulsemcp.com", PULSEMCP_HEADERS).get(path, params=params)
     resp.raise_for_status()
     return resp.json()
 
@@ -566,3 +588,70 @@ def stealth_browser_fetch(urls: list[str]) -> dict[str, str]:
     if not ENABLE_CAMOUFOX_FALLBACK:
         return {}
     return run_async(_crawlee_camoufox_async(urls))
+
+
+KAGGLE_ARTIFACT_FILES: tuple[str, ...] = (
+    "agent_resources_medallion.db",
+    "gold_agent_repo_mart.parquet",
+    "gold_agent_repo_mart.csv",
+    "gold_registry_gap_mart.parquet",
+    "gold_topic_governance_mart.parquet",
+    "silver_repo_readmes.parquet",
+    "gold_manifest.json",
+    "dataset-metadata.json",
+)
+
+
+def publish_kaggle_dataset(
+    dataset_slug: str = KAGGLE_DATASET_SLUG,
+    version_notes: str = "",
+    artifact_files: Sequence[str] = KAGGLE_ARTIFACT_FILES,
+    work_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Stage clean exported dataset artifacts and publish/update a Kaggle Dataset version via kagglehub."""
+    src_dir = work_dir or WORK_DIR
+    token = get_secret(("KAGGLE_API_TOKEN",), "Kaggle API token")
+    username: str | None = None
+    api_key: str | None = None
+    if token:
+        os.environ["KAGGLE_API_TOKEN"] = token
+    else:
+        username = get_secret(("KAGGLE_USERNAME",), "Kaggle username")
+        api_key = get_secret(("KAGGLE_KEY",), "Kaggle API key")
+        if username and api_key:
+            os.environ["KAGGLE_USERNAME"] = username
+            os.environ["KAGGLE_KEY"] = api_key
+
+    has_json_creds = (Path.home() / ".kaggle" / "kaggle.json").exists()
+    if not token and not (username and api_key) and not has_json_creds:
+        logger.warning(
+            "Skipping Kaggle Dataset publish: no KAGGLE_API_TOKEN or KAGGLE_USERNAME+KAGGLE_KEY found. "
+            "Add them in Kaggle Add-ons -> Secrets to automatically publish new dataset versions."
+        )
+        return {"published": False, "reason": "missing_credentials", "dataset_slug": dataset_slug}
+
+    staged_files = [fname for fname in artifact_files if (src_dir / fname).exists()]
+    if not staged_files:
+        logger.warning(f"Skipping Kaggle Dataset publish: no exported artifacts found in {src_dir}.")
+        return {"published": False, "reason": "no_artifacts", "dataset_slug": dataset_slug}
+
+    stage_dir = src_dir / "_kaggle_upload_stage"
+    if stage_dir.exists():
+        shutil.rmtree(stage_dir)
+    stage_dir.mkdir(parents=True, exist_ok=True)
+    notes = version_notes or f"Automated Medallion refresh (v{__version__})"
+    try:
+        for fname in staged_files:
+            shutil.copy2(src_dir / fname, stage_dir / fname)
+        import kagglehub  # ty: ignore[import-not-found]
+        kagglehub.dataset_upload(dataset_slug, str(stage_dir), version_notes=notes)
+    finally:
+        shutil.rmtree(stage_dir, ignore_errors=True)
+
+    logger.success(f"Published Kaggle Dataset '{dataset_slug}' ({len(staged_files)} files): {notes}")
+    return {
+        "published": True,
+        "dataset_slug": dataset_slug,
+        "version_notes": notes,
+        "files_uploaded": staged_files,
+    }

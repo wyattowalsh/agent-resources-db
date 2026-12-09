@@ -136,9 +136,10 @@ def test_per_source_fault_isolation_in_mcp_group(tmp_path: Path, monkeypatch: py
 
     def _ok_pulse(*_a: object, **_kw: object) -> dict:
         pulsemcp_called["ok"] = True
-        return {"servers": [], "next": None}
+        return {"servers": [], "metadata": {"nextCursor": ""}}
 
     monkeypatch.setattr(clients_mod, "GLAMA_API_KEY", "expired-key")
+    monkeypatch.setattr(clients_mod, "PULSEMCP_API_KEY", "pulse-key")
     monkeypatch.setattr(reg_mod, "glama_get", _fail_glama)
     monkeypatch.setattr(reg_mod, "pulsemcp_get", _ok_pulse)
 
@@ -154,5 +155,9 @@ def test_per_source_fault_isolation_in_mcp_group(tmp_path: Path, monkeypatch: py
     assert "source:glama" in errs
     assert "source:pulsemcp" not in errs
     assert pulsemcp_called["ok"] is True
+
+    # Verify PulseMCP skips cleanly with 0 items and no error when PULSEMCP_API_KEY is unset
+    monkeypatch.setattr(clients_mod, "PULSEMCP_API_KEY", None)
+    assert reg_mod.sync_pulsemcp(max_pages=1, reset_cursors=True) == 0
 
 

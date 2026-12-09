@@ -237,15 +237,19 @@ def test_retry_predicates_wait_strategies_and_sync_clients(monkeypatch: pytest.M
     mock_client = httpx.Client(base_url=f"{HTTPS}mock.test", transport=httpx.MockTransport(handler))
     monkeypatch.setattr(clients_mod, "get_http_client", lambda *a, **kw: mock_client)
     monkeypatch.setattr(clients_mod, "GLAMA_API_KEY", "k")
+    monkeypatch.setattr(clients_mod, "PULSEMCP_API_KEY", "pk")
     assert gh_get("/rate_limit")["ok"] is True
     assert gh_get_raw("/raw") == "raw-body"
     assert glama_get("/v1/servers")["ok"] is True
-    assert pulsemcp_get("/v0beta/servers")["ok"] is True
+    assert pulsemcp_get("/v0.1/servers")["ok"] is True
     assert official_mcp_get("/v0.1/servers")["ok"] is True
 
     monkeypatch.setattr(clients_mod, "GLAMA_API_KEY", None)
     with pytest.raises(RuntimeError, match="GLAMA_API_KEY"):
         glama_get("/v1/servers")
+    monkeypatch.setattr(clients_mod, "PULSEMCP_API_KEY", None)
+    with pytest.raises(RuntimeError, match="PULSEMCP_API_KEY"):
+        pulsemcp_get("/v0.1/servers")
 
     monkeypatch.undo()
     c1 = get_http_client("unit_test", f"{HTTPS}example.test", {"Accept": "application/json"})
@@ -264,4 +268,53 @@ def test_retry_predicates_wait_strategies_and_sync_clients(monkeypatch: pytest.M
 
     res = run_async(async_http2_map(["404", "timeout", "boom"], f"{HTTPS}example.test", {}, err_worker, ctrl, max_retries=2))
     assert all(val is None and err is not None for _, val, err in res)
+
+
+def test_publish_kaggle_dataset_staging_and_auth(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify clean artifact staging, credential checks, kagglehub.dataset_upload, and stage cleanup."""
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(clients_mod.Path, "home", classmethod(lambda cls: tmp_path / "no_home"))
+
+    # 1. Missing credentials -> graceful skip
+    monkeypatch.setattr(clients_mod, "get_secret", lambda names, label: None)
+    res_no_creds = clients_mod.publish_kaggle_dataset("owner/ds", work_dir=tmp_path)
+    assert res_no_creds["published"] is False and res_no_creds["reason"] == "missing_credentials"
+
+    # 2. Credentials present, no artifacts -> graceful skip
+    monkeypatch.setattr(clients_mod, "get_secret", lambda names, label: "tok_123" if "KAGGLE_API_TOKEN" in names else None)
+    res_no_files = clients_mod.publish_kaggle_dataset("owner/ds", work_dir=tmp_path)
+    assert res_no_files["published"] is False and res_no_files["reason"] == "no_artifacts"
+
+    # 3. Clean staging with KAGGLE_API_TOKEN (excludes stray files & cleans up stage dir)
+    (tmp_path / "gold_manifest.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "dataset-metadata.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "stray_temp.txt").write_text("ignore", encoding="utf-8")
+
+    uploaded: dict[str, object] = {}
+
+    def _fake_upload(handle: str, local_dir: str, version_notes: str = "") -> None:
+        uploaded["handle"] = handle
+        uploaded["files"] = sorted(p.name for p in Path(local_dir).iterdir())
+        uploaded["notes"] = version_notes
+
+    monkeypatch.setitem(sys.modules, "kagglehub", SimpleNamespace(dataset_upload=_fake_upload))
+    res_ok = clients_mod.publish_kaggle_dataset("owner/ds", version_notes="v0.2.6 test", work_dir=tmp_path)
+    assert res_ok["published"] is True
+    assert uploaded["handle"] == "owner/ds"
+    assert uploaded["files"] == ["dataset-metadata.json", "gold_manifest.json"]
+    assert uploaded["notes"] == "v0.2.6 test"
+    assert not (tmp_path / "_kaggle_upload_stage").exists()
+
+    # 4. Classic KAGGLE_USERNAME + KAGGLE_KEY fallback
+    def _classic_secret(names: tuple[str, ...], label: str) -> str | None:
+        if "KAGGLE_USERNAME" in names:
+            return "user_x"
+        if "KAGGLE_KEY" in names:
+            return "key_y"
+        return None
+
+    monkeypatch.setattr(clients_mod, "get_secret", _classic_secret)
+    res_classic = clients_mod.publish_kaggle_dataset("owner/ds", work_dir=tmp_path)
+    assert res_classic["published"] is True
 

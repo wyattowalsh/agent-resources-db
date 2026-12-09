@@ -18,6 +18,7 @@ from alembic import command
 from .clients import (
     ALEMBIC_DIR,
     DB_PATH,
+    KAGGLE_DATASET_SLUG,
     ensure_utc,
     ensure_work_dirs,
     logger,
@@ -68,12 +69,14 @@ class PipelineConfig(BaseModel):
     backfill_ttl_hours: float = PydanticField(default=720.0, ge=0.0, description="Cache TTL in hours for 404 skips and cached READMEs")
     official_mcp_max_pages: int | None = PydanticField(default=50, description="Max cursor pages (100/page) for Official MCP Registry; None=all")
     glama_max_pages: int | None = PydanticField(default=50, description="Max cursor pages (100/page) for Glama.ai; None=all")
-    pulsemcp_max_pages: int | None = PydanticField(default=50, description="Max offset pages (100/page) for PulseMCP v0beta; None=all")
+    pulsemcp_max_pages: int | None = PydanticField(default=50, description="Max cursor pages (100/page) for PulseMCP v0.1 (skipped if PULSEMCP_API_KEY unset); None=all")
     mcpso_max_urls: int = PydanticField(default=2000, ge=0, description="Maximum mcp.so sitemap server URLs to ingest")
     backfill_top_n: int = PydanticField(default=250, ge=0, description="Max registry-only GitHub gap repos to backfill via Core API")
     refresh_stale_top_n: int = PydanticField(default=100, ge=0, description="Max existing top-starred repos older than stale_repo_ttl_hours to refresh via Core API")
     stale_repo_ttl_hours: float = PydanticField(default=168.0, ge=0.0, description="Age threshold in hours before refreshing existing top-starred repository metadata")
     readme_top_n: int = PydanticField(default=150, ge=0, description="Max top Gold repositories to fetch and cache README markdown")
+    publish_kaggle_dataset: bool = PydanticField(default=False, description="Upload staged SQLite/Parquet/CSV artifacts as a new Kaggle Dataset version via kagglehub")
+    kaggle_dataset_slug: str = PydanticField(default=KAGGLE_DATASET_SLUG, description="Target Kaggle Dataset slug (<owner>/<dataset>) when publish_kaggle_dataset is enabled")
 
 
 class DataQualityReport(BaseModel):

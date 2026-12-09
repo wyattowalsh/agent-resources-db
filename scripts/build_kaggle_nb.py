@@ -40,8 +40,11 @@ cells = [
 
 Thin, declarative Kaggle runner backed by the [`wyattowalsh/agent-resources-db`](https://github.com/wyattowalsh/agent-resources-db) `uv`-managed Python package:
 
-- **Secrets needed (only 2):** `GITHUB_TOKEN` and `GLAMA_API_KEY` (in **Add-ons -> Secrets**).
-- **Incremental Kaggle Dataset lifecycle:** Automatically seeds `/kaggle/working/agent_resources_medallion.db` from the mounted prior dataset (or `kagglehub` fallback), runs Alembic `upgrade head`, executes fault-isolated HTTP/2 concurrent ingestion across all 9 sources, validates with **Pandera + Pydantic v2**, checkpoints & vacuums SQLite, and writes clean Kaggle Dataset artifacts (`agent_resources_medallion.db`, Gold/Silver Parquet, CSV, `gold_manifest.json`, `dataset-metadata.json`).
+- **Secrets (in Add-ons -> Secrets):**
+  - Required: `GITHUB_TOKEN` and `GLAMA_API_KEY`
+  - Auto-publish dataset updates: `KAGGLE_API_TOKEN` (or `KAGGLE_USERNAME` + `KAGGLE_KEY`)
+  - Optional: `PULSEMCP_API_KEY` (for PulseMCP v0.1 Sub-Registry API; gracefully skipped if unset)
+- **Incremental Kaggle Dataset lifecycle:** Automatically seeds `/kaggle/working/agent_resources_medallion.db` from the mounted prior dataset (or `kagglehub` fallback), runs Alembic `upgrade head`, executes fault-isolated HTTP/2 concurrent ingestion across all sources, validates with **Pandera + Pydantic v2**, checkpoints & vacuums SQLite, writes clean Kaggle Dataset artifacts, and automatically publishes a new version of `wyattowalsh/agent-resources-db` via `kagglehub.dataset_upload()` when Kaggle credentials are present.
 - **Attribution:** Preserves canonical `glama_url` per the [Glama API Data License](https://glama.ai/mcp/reference).
 """
     ),
@@ -70,6 +73,7 @@ config = PipelineConfig(
     mcpso_max_urls=2000,
     backfill_top_n=250,
     readme_top_n=150,
+    publish_kaggle_dataset=True,
 )
 
 gold_df, stage_errors = run_pipeline(config)

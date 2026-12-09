@@ -370,7 +370,8 @@ def sync_glama(
         name="pulsemcp",
         label="PulseMCP Directory",
         group="mcp_registry",
-        description="Credential-free PulseMCP public /v0beta/servers catalog.",
+        requires_secret="PULSEMCP_API_KEY",
+        description="PulseMCP v0.1 Sub-Registry API (requires optional PULSEMCP_API_KEY; gracefully skipped if unset).",
     )
 )
 def sync_pulsemcp(
@@ -383,24 +384,29 @@ def sync_pulsemcp(
 ) -> int:
     if pulsemcp_max_pages is not None:
         max_pages = pulsemcp_max_pages
+    if not _clients.PULSEMCP_API_KEY:
+        logger.info("Skipping PulseMCP (PULSEMCP_API_KEY not set; v0beta retired with 410 Gone, v0.1 requires X-API-Key).")
+        return 0
     total = 0
     with Session(engine) as session:
-        ckey = "pulsemcp:v0beta/servers:cursor"
+        ckey = "pulsemcp:v0.1/servers:cursor"
         should_run, cursor = _should_sync_cursor(session, ckey, ttl_hours, reset_cursors)
         if should_run:
             pages = 0
-            pbar = tqdm(total=max_pages, desc="PulseMCP /v0beta (public)", unit="page")
+            pbar = tqdm(total=max_pages, desc="PulseMCP /v0.1/servers", unit="page")
             try:
                 while max_pages is None or pages < max_pages:
-                    offset = int(cursor) if cursor.isdigit() else 0
-                    data = pulsemcp_get("/v0beta/servers", params={"count_per_page": 100, "offset": offset})
+                    params: dict[str, object] = {"limit": 100}
+                    if cursor:
+                        params["cursor"] = cursor
+                    data = pulsemcp_get("/v0.1/servers", params=params)
                     items = data.get("servers") or []
                     for it in items:
-                        _upsert_mcp_item(session, "pulsemcp", "/v0beta/servers", it, is_official_reg=False)
+                        _upsert_mcp_item(session, "pulsemcp", "/v0.1/servers", it, is_official_reg=False)
                     total += len(items)
-                    has_next = bool(data.get("next")) and len(items) > 0
-                    next_cur = str(offset + len(items)) if has_next else ""
-                    session.merge(BronzeFetchLog(cache_key=ckey, source="pulsemcp", endpoint="/v0beta/servers", item_count=len(items), incomplete_results=has_next, next_cursor=next_cur))
+                    next_cur = str((data.get("metadata") or {}).get("nextCursor") or "")
+                    has_next = bool(next_cur) and len(items) > 0
+                    session.merge(BronzeFetchLog(cache_key=ckey, source="pulsemcp", endpoint="/v0.1/servers", item_count=len(items), incomplete_results=has_next, next_cursor=next_cur))
                     session.commit()
                     pages += 1
                     pbar.update(1)

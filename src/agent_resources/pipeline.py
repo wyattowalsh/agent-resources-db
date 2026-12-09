@@ -4,7 +4,8 @@ from __future__ import annotations
 import polars as pl
 
 from . import registry_ingest as _registry_ingest  # noqa: F401 — registers all 8 built-in external sources
-from .clients import configure_runtime_logging, logger, resolve_runtime_secrets, utcnow
+from ._version import __version__
+from .clients import configure_runtime_logging, logger, publish_kaggle_dataset, resolve_runtime_secrets, utcnow
 from .github_ingest import run_backfill_and_readmes, run_github_discovery_and_pruning
 from .gold import build_gold_marts, run_stage
 from .models import PipelineConfig, init_and_upgrade_alembic
@@ -76,6 +77,15 @@ def run_pipeline(config: PipelineConfig | None = None) -> tuple[pl.DataFrame, di
     )
 
     gold_df = build_gold_marts(run_started_at=started, stage_errors=stage_errors)
+    if cfg.publish_kaggle_dataset and gold_df.height > 0:
+        version_notes = f"v{__version__} refresh: {gold_df.height:,} Gold repos ({utcnow().strftime('%Y-%m-%d %H:%M UTC')})"
+        run_stage(
+            "publish_kaggle_dataset",
+            publish_kaggle_dataset,
+            stage_errors,
+            dataset_slug=cfg.kaggle_dataset_slug,
+            version_notes=version_notes,
+        )
     if stage_errors:
         logger.warning(f"Pipeline completed with partial stage errors: {stage_errors}")
     return gold_df, stage_errors
