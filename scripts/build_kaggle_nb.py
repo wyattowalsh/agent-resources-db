@@ -71,7 +71,7 @@ config = PipelineConfig(
     glama_max_pages=50,
     pulsemcp_max_pages=50,
     mcpso_max_urls=2000,
-    backfill_top_n=250,
+    backfill_top_n=500,
     readme_top_n=150,
     publish_kaggle_dataset=True,
 )
@@ -103,6 +103,9 @@ with sqlite3.connect(DB_PATH) as conn:
         print(row)
     print("\\n=== SOURCE COVERAGE (SQL VIEW: v_source_coverage) ===")
     for row in conn.execute("SELECT source, listing_type, listings, unique_github_repos, official_listings FROM v_source_coverage").fetchall():
+        print(row)
+    print("\\n=== DAILY ECOSYSTEM TREND (SQL VIEW: v_daily_ecosystem_trend) ===")
+    for row in conn.execute("SELECT snapshot_date, repos_total, active_90d_repos, official_repos, listings_total, gap_repos, total_stars FROM v_daily_ecosystem_trend LIMIT 7").fetchall():
         print(row)
     print("\\n=== PIPELINE HEALTH (SQL VIEW: v_pipeline_health) ===")
     for row in conn.execute("SELECT run_id, runtime, status, duration_s, repos_total, listings_total, dq_passed FROM v_pipeline_health LIMIT 5").fetchall():

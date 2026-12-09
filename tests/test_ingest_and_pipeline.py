@@ -249,8 +249,9 @@ def test_full_offline_pipeline_e2e_with_plugins(tmp_path: Path, monkeypatch: pyt
 
         manifest = json.loads((tmp_path / "gold_manifest.json").read_text())
         from agent_resources._version import __version__
-        assert manifest["schema_version"] == "2.1.0"
+        assert manifest["schema_version"] == "2.2.0"
         assert manifest["package_version"] == __version__
+        assert manifest["snapshot_days_retained"] == 1
         assert manifest["data_quality"]["passed"] is True
         assert any(s["name"] == "custom_test_dir" for s in manifest["registered_sources"])
         assert any(m["name"] == "custom_star_flag" for m in manifest["registered_metrics"])

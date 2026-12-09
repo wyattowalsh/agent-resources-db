@@ -1,0 +1,95 @@
+"""Tests for daily per-repo and ecosystem snapshots, idempotency, momentum view, and repo refresh."""
+from __future__ import annotations
+
+import sqlite3
+from datetime import UTC, datetime
+from pathlib import Path
+
+import polars as pl
+import pytest
+
+import agent_resources.clients as clients_mod
+import agent_resources.gold as gold_mod
+import agent_resources.models as models_mod
+from agent_resources.gold import build_gold_marts
+
+pytestmark = pytest.mark.e2e
+
+
+def _bind_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    db_path = tmp_path / "agent_resources_medallion.db"
+    alembic_dir = tmp_path / "alembic"
+    for mod in (clients_mod, models_mod, gold_mod):
+        monkeypatch.setattr(mod, "DB_PATH", db_path, raising=False)
+        monkeypatch.setattr(mod, "WORK_DIR", tmp_path, raising=False)
+        monkeypatch.setattr(mod, "ALEMBIC_DIR", alembic_dir, raising=False)
+    eng = models_mod.create_engine(
+        f"sqlite:///{db_path}",
+        connect_args={"check_same_thread": False, "timeout": 30},
+    )
+    for mod in (models_mod, gold_mod):
+        monkeypatch.setattr(mod, "engine", eng)
+    return db_path
+
+
+def test_daily_snapshots_multiday_idempotency_and_momentum(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify multi-day snapshot accumulation, same-day idempotency, v_repo_momentum deltas, and is_fork refresh."""
+    db_path = _bind_db(tmp_path, monkeypatch)
+    models_mod.init_and_upgrade_alembic()
+
+    day1 = datetime(2026, 12, 8, 12, 0, 0, tzinfo=UTC)
+    day2 = datetime(2026, 12, 9, 12, 0, 0, tzinfo=UTC)
+
+    raw_a = {
+        "id": 5001, "full_name": "acme/alpha-mcp", "html_url": "",
+        "description": "MCP server", "stargazers_count": 100, "forks_count": 10, "open_issues_count": 2,
+        "language": "Python", "license": {"spdx_id": "MIT"}, "archived": False, "fork": False,
+        "topics": ["mcp-server"], "created_at": "2026-01-01T00:00:00Z", "pushed_at": "2026-12-08T00:00:00Z",
+    }
+    raw_b = {
+        "id": 5002, "full_name": "acme/beta-agent", "html_url": "",
+        "description": "AI agent", "stargazers_count": 200, "forks_count": 20, "open_issues_count": 1,
+        "language": "TypeScript", "license": {"spdx_id": "MIT"}, "archived": False, "fork": False,
+        "topics": ["ai-agents"], "created_at": "2026-01-01T00:00:00Z", "pushed_at": "2026-12-08T00:00:00Z",
+    }
+    with models_mod.Session(models_mod.engine) as sess:
+        models_mod.upsert_silver_repo(sess, raw_a)
+        models_mod.upsert_silver_repo(sess, raw_b)
+        sess.commit()
+
+    monkeypatch.setattr(gold_mod, "utcnow", lambda: day1)
+    build_gold_marts(run_started_at=day1)
+
+    # Day 2: alpha-mcp surges by +250 stars (overtaking beta-agent in rank!)
+    raw_a_day2 = {**raw_a, "stargazers_count": 350, "pushed_at": "2026-12-09T00:00:00Z"}
+    with models_mod.Session(models_mod.engine) as sess:
+        models_mod.upsert_silver_repo(sess, raw_a_day2)
+        sess.commit()
+
+    monkeypatch.setattr(gold_mod, "utcnow", lambda: day2)
+    build_gold_marts(run_started_at=day2)
+    # Re-run on Day 2 to verify same-day idempotency (zero duplicate rows)
+    build_gold_marts(run_started_at=day2)
+
+    assert (tmp_path / "gold_daily_repo_snapshots.parquet").exists()
+    assert (tmp_path / "gold_daily_ecosystem_snapshots.parquet").exists()
+    snaps_df = pl.read_parquet(tmp_path / "gold_daily_repo_snapshots.parquet")
+    assert snaps_df.height == 4  # 2 repos x 2 distinct UTC days
+
+    with sqlite3.connect(db_path) as conn:
+        eco_days = conn.execute("SELECT snapshot_date, repos_total, total_stars FROM v_daily_ecosystem_trend").fetchall()
+        assert len(eco_days) == 2
+        assert eco_days[0][0] == "2026-12-09" and eco_days[0][2] == 550
+        assert eco_days[1][0] == "2026-12-08" and eco_days[1][2] == 300
+
+        mom = conn.execute("SELECT full_name, days_observed, stars_delta, rank_delta FROM v_repo_momentum").fetchall()
+        by_name = {r[0]: r for r in mom}
+        assert by_name["acme/alpha-mcp"] == ("acme/alpha-mcp", 2, 250, 1)
+        assert by_name["acme/beta-agent"] == ("acme/beta-agent", 2, 0, -1)
+
+    # Verify upsert_silver_repo refreshes is_fork & url on existing rows
+    with models_mod.Session(models_mod.engine) as sess:
+        models_mod.upsert_silver_repo(sess, {**raw_b, "fork": True, "html_url": "/acme/beta-fork"})
+        sess.commit()
+        refreshed = sess.get(models_mod.SilverRepo, 5002)
+        assert refreshed is not None and refreshed.is_fork is True and refreshed.url == "/acme/beta-fork"

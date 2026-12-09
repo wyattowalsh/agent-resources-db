@@ -594,6 +594,8 @@ KAGGLE_ARTIFACT_FILES: tuple[str, ...] = (
     "agent_resources_medallion.db",
     "gold_agent_repo_mart.parquet",
     "gold_agent_repo_mart.csv",
+    "gold_daily_repo_snapshots.parquet",
+    "gold_daily_ecosystem_snapshots.parquet",
     "gold_registry_gap_mart.parquet",
     "gold_topic_governance_mart.parquet",
     "silver_repo_readmes.parquet",
@@ -648,7 +650,7 @@ def publish_kaggle_dataset(
     finally:
         shutil.rmtree(stage_dir, ignore_errors=True)
 
-    logger.success(f"Published Kaggle Dataset '{dataset_slug}' ({len(staged_files)} files): {notes}")
+    logger.success(f"Published Kaggle Dataset 'https://www.kaggle.com/datasets/{dataset_slug}' ({len(staged_files)} files): {notes}")
     return {
         "published": True,
         "dataset_slug": dataset_slug,

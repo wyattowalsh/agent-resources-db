@@ -283,6 +283,47 @@ class GoldAgentRepoMart(SQLModel, table=True):
     built_at: datetime = Field(default_factory=utcnow, description="UTC timestamp when this Gold mart snapshot was materialized")
 
 
+class GoldDailyRepoSnapshot(SQLModel, table=True):
+    """Narrow daily time-series snapshot (1 row per active repo per UTC day; idempotent on same-day re-runs)."""
+
+    __tablename__ = "gold_daily_repo_snapshot"
+    __table_args__ = (Index("ix_snap_repo_date", "repo_id", "snapshot_date"),)
+
+    snapshot_date: str = Field(primary_key=True, description="UTC snapshot date in YYYY-MM-DD format")
+    repo_id: int = Field(primary_key=True, foreign_key="silver_repo.id", description="Foreign key to silver_repo.id")
+    full_name: str = Field(index=True, description="Case-preserved GitHub owner/repo on snapshot_date")
+    primary_category: str = Field(default="general-ai-agent", description="Primary taxonomy category on snapshot_date")
+    stars: int = Field(default=0, description="GitHub stargazers count on snapshot_date")
+    forks: int = Field(default=0, description="GitHub forks count on snapshot_date")
+    open_issues: int = Field(default=0, description="GitHub open issues count on snapshot_date")
+    stars_per_day: float = Field(default=0.0, description="Bayesian-damped star velocity on snapshot_date")
+    is_active_90d: bool = Field(default=False, description="True if pushed within 90 days of snapshot_date")
+    registry_source_count: int = Field(default=0, description="Distinct external registries listing the repo on snapshot_date")
+    total_downloads: int = Field(default=0, description="Aggregated registry downloads/installs on snapshot_date")
+    ecosystem_score: float = Field(default=0.0, description="Composite ecosystem score in [0, 1] on snapshot_date")
+    rank_overall: int = Field(default=1, description="1-based overall ecosystem_score rank on snapshot_date")
+
+
+class GoldDailyEcosystemSnapshot(SQLModel, table=True):
+    """Daily macro-level ecosystem rollup (1 row per UTC day) tracking overall catalog growth."""
+
+    __tablename__ = "gold_daily_ecosystem_snapshot"
+
+    snapshot_date: str = Field(primary_key=True, description="UTC snapshot date in YYYY-MM-DD format")
+    repos_total: int = Field(default=0, description="Total active non-fork repos in GoldAgentRepoMart")
+    active_90d_repos: int = Field(default=0, description="Repos pushed within the past 90 days")
+    official_repos: int = Field(default=0, description="Repos listed in at least one official catalog")
+    readmes_cached: int = Field(default=0, description="Repos with cached README markdown")
+    listings_total: int = Field(default=0, description="Total normalized listings across external directories")
+    gap_repos: int = Field(default=0, description="Registry-only GitHub repos pending Core API backfill")
+    total_stars: int = Field(default=0, description="Sum of GitHub stars across all Gold repos")
+    total_downloads: int = Field(default=0, description="Sum of registry downloads/installs across all Gold repos")
+    median_stars: float = Field(default=0.0, description="Median GitHub stars across all Gold repos")
+    category_counts_json: str = Field(default="{}", description="JSON map of primary_category to repo count")
+    source_coverage_json: str = Field(default="{}", description="JSON map of source slug to matched Gold repo count")
+    built_at: datetime = Field(default_factory=utcnow, description="UTC timestamp when this daily snapshot was recorded")
+
+
 def init_and_upgrade_alembic() -> AlembicConfig:
     ensure_work_dirs()
     seed_kaggle_input_db()
@@ -359,7 +400,7 @@ def _ensure_missing_columns() -> int:
 
 
 def create_analytical_views() -> None:
-    """Refresh 6 ready-to-query SQL views (DROP+CREATE prevents stale schemas; indexes live in SQLModel __table_args__)."""
+    """Refresh 9 ready-to-query SQL views (DROP+CREATE prevents stale schemas; indexes live in SQLModel __table_args__)."""
     views = {
         "v_top_agent_repos": """
             SELECT full_name, primary_category, stars, stars_per_day, fork_ratio, days_since_push,
@@ -410,6 +451,36 @@ def create_analytical_views() -> None:
             FROM bronze_pipeline_run
             ORDER BY started_at DESC
             LIMIT 30""",
+        "v_daily_ecosystem_trend": """
+            SELECT snapshot_date, repos_total, active_90d_repos, official_repos, readmes_cached,
+                   listings_total, gap_repos, total_stars, total_downloads, median_stars, built_at
+            FROM gold_daily_ecosystem_snapshot
+            ORDER BY snapshot_date DESC""",
+        "v_repo_momentum": """
+            WITH bounds AS (
+                SELECT repo_id,
+                       MAX(snapshot_date) AS latest_date,
+                       MIN(snapshot_date) AS baseline_date,
+                       COUNT(*) AS days_observed
+                FROM gold_daily_repo_snapshot
+                WHERE snapshot_date >= date((SELECT MAX(snapshot_date) FROM gold_daily_repo_snapshot), '-7 days')
+                GROUP BY repo_id
+            )
+            SELECT cur.full_name, cur.primary_category,
+                   b.baseline_date, b.latest_date, b.days_observed,
+                   cur.stars,
+                   (cur.stars - base.stars) AS stars_delta,
+                   cur.total_downloads,
+                   (cur.total_downloads - base.total_downloads) AS downloads_delta,
+                   cur.rank_overall,
+                   (base.rank_overall - cur.rank_overall) AS rank_delta,
+                   ROUND(cur.ecosystem_score - base.ecosystem_score, 4) AS score_delta
+            FROM bounds b
+            INNER JOIN gold_daily_repo_snapshot cur
+                ON cur.repo_id = b.repo_id AND cur.snapshot_date = b.latest_date
+            INNER JOIN gold_daily_repo_snapshot base
+                ON base.repo_id = b.repo_id AND base.snapshot_date = b.baseline_date
+            ORDER BY stars_delta DESC, cur.stars DESC""",
     }
     with engine.begin() as conn:
         for name, query in views.items():
@@ -534,7 +605,9 @@ def upsert_silver_repo(session: Session, raw: dict, discovery_source: str = "git
         existing.language = raw.get("language") or existing.language
         existing.license_spdx = lic.get("spdx_id") or existing.license_spdx
         existing.homepage = raw.get("homepage") or existing.homepage
+        existing.url = raw.get("html_url") or existing.url
         existing.is_archived = bool(raw.get("archived", existing.is_archived))
+        existing.is_fork = bool(raw.get("fork", existing.is_fork))
         existing.pushed_at = raw.get("pushed_at") or existing.pushed_at
         existing.topics_json = json.dumps(topics)
         existing.updated_at = utcnow()

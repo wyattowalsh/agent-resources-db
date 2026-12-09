@@ -9,13 +9,14 @@ import numpy as np
 import polars as pl
 from sqlalchemy import delete as sa_delete
 from sqlalchemy import text
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from ._version import __version__
 from .clients import (
     DB_PATH,
     IS_COLAB,
     IS_KAGGLE,
+    KAGGLE_ARTIFACT_FILES,
     KAGGLE_DATASET_SLUG,
     WORK_DIR,
     close_all_clients,
@@ -29,6 +30,8 @@ from .models import (
     BronzePipelineRun,
     DataQualityReport,
     GoldAgentRepoMart,
+    GoldDailyEcosystemSnapshot,
+    GoldDailyRepoSnapshot,
     SilverRegistryListing,
     SilverRepo,
     SilverRepoReadme,
@@ -48,7 +51,12 @@ from .plugins import (
     register_metric,
     register_taxonomy_rule,
 )
-from .schemas import validate_gold_mart, validate_topic_mart
+from .schemas import (
+    validate_daily_ecosystem_snapshots,
+    validate_daily_repo_snapshots,
+    validate_gold_mart,
+    validate_topic_mart,
+)
 
 DEFAULT_SOURCES: tuple[str, ...] = (
     "official_mcp", "glama", "pulsemcp", "mcpso",
@@ -447,11 +455,60 @@ def build_gold_marts(
     create_analytical_views()
     dq_report = run_data_quality_gates(gold_df)
 
-    # Record run telemetry in BronzePipelineRun
+    # Record run telemetry + idempotent UTC daily snapshots (per-repo & macro ecosystem)
     stage_errs = stage_errors or {}
     finished = utcnow()
+    snapshot_date = finished.strftime("%Y-%m-%d")
     approved_topics_n = sum(1 for t in topic_rows if t.get("status") == "keep")
     run_status = "success" if (dq_report["passed"] and not stage_errs) else "partial"
+
+    gap_mart_df = (
+        reg_agg.join(gh_clean.select(["full_name_lower"]), left_on="github_full_name_lower", right_on="full_name_lower", how="anti")
+        .with_columns((pl.lit("https://github.com/") + pl.col("github_full_name_lower")).alias("github_url"))
+        .sort(["has_official_listing", "registry_source_count", "max_registry_stars", "total_downloads"], descending=True)
+    )
+    cat_counts = dict(gold_df.group_by("primary_category").len().sort("len", descending=True).iter_rows())
+    active_90d_n = int(gold_df.filter(pl.col("is_active_90d")).height)
+    official_n = int(gold_df.filter(pl.col("has_official_listing")).height)
+    readmes_n = int(gold_df.filter(pl.col("has_readme")).height)
+    total_stars_sum = int(gold_df["stars"].sum())
+    total_dl_sum = int(gold_df["total_downloads"].sum())
+    median_stars_val = round(float(np.median(stars_arr)) if stars_arr.size else 0.0, 1)
+
+    daily_repo_snaps = [
+        GoldDailyRepoSnapshot(
+            snapshot_date=snapshot_date,
+            repo_id=int(row["id"]),
+            full_name=row["full_name"],
+            primary_category=row["primary_category"],
+            stars=int(row["stars"]),
+            forks=int(row["forks"]),
+            open_issues=int(row["open_issues"]),
+            stars_per_day=float(row["stars_per_day"]),
+            is_active_90d=bool(row["is_active_90d"]),
+            registry_source_count=int(row["registry_source_count"]),
+            total_downloads=int(row["total_downloads"]),
+            ecosystem_score=float(row["ecosystem_score"]),
+            rank_overall=rank_idx,
+        )
+        for rank_idx, row in enumerate(gold_df.iter_rows(named=True), start=1)
+    ]
+    daily_eco_snap = GoldDailyEcosystemSnapshot(
+        snapshot_date=snapshot_date,
+        repos_total=int(gold_df.height),
+        active_90d_repos=active_90d_n,
+        official_repos=official_n,
+        readmes_cached=readmes_n,
+        listings_total=len(reg_rows),
+        gap_repos=int(gap_mart_df.height),
+        total_stars=total_stars_sum,
+        total_downloads=total_dl_sum,
+        median_stars=median_stars_val,
+        category_counts_json=json.dumps(cat_counts),
+        source_coverage_json=json.dumps(dq_report["source_coverage"]),
+        built_at=finished,
+    )
+
     with Session(engine) as session:
         session.add(
             BronzePipelineRun(
@@ -469,16 +526,23 @@ def build_gold_marts(
                 notes_json=json.dumps({"source_coverage": dq_report["source_coverage"], "stage_errors": stage_errs}),
             )
         )
+        session.exec(sa_delete(GoldDailyRepoSnapshot).where(col(GoldDailyRepoSnapshot.snapshot_date) == snapshot_date))
+        session.add_all(daily_repo_snaps)
+        session.merge(daily_eco_snap)
         session.commit()
-
-    gap_mart_df = (
-        reg_agg.join(gh_clean.select(["full_name_lower"]), left_on="github_full_name_lower", right_on="full_name_lower", how="anti")
-        .with_columns((pl.lit("https://github.com/") + pl.col("github_full_name_lower")).alias("github_url"))
-        .sort(["has_official_listing", "registry_source_count", "max_registry_stars", "total_downloads"], descending=True)
-    )
+        all_repo_snaps = [s.model_dump() for s in session.exec(select(GoldDailyRepoSnapshot)).all()]
+        all_eco_snaps = [s.model_dump() for s in session.exec(select(GoldDailyEcosystemSnapshot)).all()]
 
     gold_df.write_parquet(WORK_DIR / "gold_agent_repo_mart.parquet")
     gap_mart_df.write_parquet(WORK_DIR / "gold_registry_gap_mart.parquet")
+    if all_repo_snaps:
+        repo_snaps_df = pl.DataFrame(all_repo_snaps).sort(["snapshot_date", "rank_overall"])
+        validate_daily_repo_snapshots(repo_snaps_df)
+        repo_snaps_df.write_parquet(WORK_DIR / "gold_daily_repo_snapshots.parquet")
+    if all_eco_snaps:
+        eco_snaps_df = pl.DataFrame(all_eco_snaps).sort("snapshot_date")
+        validate_daily_ecosystem_snapshots(eco_snaps_df)
+        eco_snaps_df.write_parquet(WORK_DIR / "gold_daily_ecosystem_snapshots.parquet")
     if topic_rows:
         topic_df = pl.DataFrame(topic_rows)
         try:
@@ -506,7 +570,8 @@ def build_gold_marts(
         "description": (
             "Continuously refreshed Medallion (Bronze/Silver/Gold) SQLite database and Parquet marts "
             "aggregating AI agent GitHub repositories merged with Official MCP Registry, Glama.ai, "
-            "PulseMCP, Anthropic Official, OpenAI Official, skills.sh, mcp.so, and sickn33/agentic-awesome-skills. "
+            "PulseMCP, Anthropic Official, OpenAI Official, skills.sh, mcp.so, and sickn33/agentic-awesome-skills, "
+            "including daily per-repo and ecosystem time-series snapshots. "
             "Attribution: MCP directory data includes records from Glama (https://glama.ai) with canonical glama_url links preserved."
         ),
     }
@@ -517,31 +582,23 @@ def build_gold_marts(
 
     top_langs = dict(gold_df.filter(pl.col("language") != "").group_by("language").len().sort("len", descending=True).head(12).iter_rows())
     top_lics = dict(gold_df.filter(pl.col("license_spdx") != "").group_by("license_spdx").len().sort("len", descending=True).head(10).iter_rows())
-    cat_counts = dict(gold_df.group_by("primary_category").len().sort("len", descending=True).iter_rows())
     db_mb = round(DB_PATH.stat().st_size / (1024 * 1024), 2) if DB_PATH.exists() else 0.0
 
-    artifact_files = [
-        "agent_resources_medallion.db",
-        "gold_agent_repo_mart.parquet",
-        "gold_agent_repo_mart.csv",
-        "gold_registry_gap_mart.parquet",
-        "gold_topic_governance_mart.parquet",
-        "silver_repo_readmes.parquet",
-        "dataset-metadata.json",
-    ]
     artifact_manifest = {
         fname: {
             "size_mb": round((WORK_DIR / fname).stat().st_size / (1024 * 1024), 3),
             "sha256_prefix": file_sha256(WORK_DIR / fname)[:12],
         }
-        for fname in artifact_files
-        if (WORK_DIR / fname).exists()
+        for fname in KAGGLE_ARTIFACT_FILES
+        if fname != "gold_manifest.json" and (WORK_DIR / fname).exists()
     }
 
     manifest = {
-        "schema_version": "2.1.0",
+        "schema_version": "2.2.0",
         "package_version": __version__,
         "alembic_revision": "0001_medallion",
+        "snapshot_date": snapshot_date,
+        "snapshot_days_retained": len(all_eco_snaps),
         "run_id": run_id,
         "runtime": runtime_name,
         "status": run_status,

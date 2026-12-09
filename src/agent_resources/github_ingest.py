@@ -311,7 +311,7 @@ def run_github_discovery_and_pruning(
         )
         selected = candidates[:top_candidates]
         for name in tqdm(
-            [t.name for t in selected if t.repo_count is None or not is_cache_fresh(session, f"gh:topic_count:{t.name}", ttl_hours=720.0)],
+            [t.name for t in selected if force_refetch or t.repo_count is None or not is_cache_fresh(session, f"gh:topic_count:{t.name}", ttl_hours=720.0)],
             desc="Profiling topic counts",
         ):
             data = gh_get("/search/repositories", params={"q": f"topic:{name} archived:false fork:false", "per_page": 1})
@@ -353,7 +353,7 @@ def run_github_discovery_and_pruning(
         session.commit()
 
         for name in tqdm(
-            [n for n in borderline[:20] if (bt := session.get(SilverTopic, n)) is not None and bt.sample_agent_precision is None],
+            [n for n in borderline[:20] if (bt := session.get(SilverTopic, n)) is not None and (force_refetch or bt.sample_agent_precision is None)],
             desc="Sample-auditing borderline",
         ):
             items = gh_get(
