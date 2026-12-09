@@ -21,7 +21,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--backfill-n", type=int, default=250, help="Max gap repos to backfill via Core API")
     parser.add_argument("--readme-n", type=int, default=150, help="Max top repos to cache README markdown")
     parser.add_argument("--force", action="store_true", help="Ignore TTL cache and force refetch")
+    parser.add_argument("--only-sources", type=str, default="", help="Comma-separated allowlist of source plugins to run")
     parser.add_argument("--publish-kaggle", action="store_true", help="Publish exported artifacts to Kaggle Dataset via kagglehub")
+    parser.add_argument("--dry-run", action="store_true", help="Run pipeline without publishing to Kaggle and print DQ summary")
     args = parser.parse_args(argv)
 
     if args.list_plugins:
@@ -35,15 +37,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps(payload, indent=2))
         return 0
 
+    only_sources = [s.strip() for s in args.only_sources.split(",") if s.strip()] or None
     cfg = PipelineConfig(
         skip_github=args.skip_github,
         skip_registries=args.skip_registries,
         backfill_top_n=args.backfill_n,
         readme_top_n=args.readme_n,
         force_refetch=args.force,
-        publish_kaggle_dataset=args.publish_kaggle,
+        only_sources=only_sources,
+        publish_kaggle_dataset=args.publish_kaggle and not args.dry_run,
     )
-    _gold_df, stage_errors = run_pipeline(cfg)
+    gold_df, stage_errors = run_pipeline(cfg)
+    if args.dry_run:
+        print(json.dumps({"dry_run": True, "gold_repos": int(gold_df.height), "stage_errors": stage_errors}, indent=2))
     return 1 if stage_errors else 0
 
 

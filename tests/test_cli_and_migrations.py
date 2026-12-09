@@ -26,8 +26,17 @@ def test_cli_list_plugins_and_exit_codes(capsys: pytest.CaptureFixture[str], mon
     assert len(out["metrics"]) >= 7
     assert len(out["taxonomy_rules"]) >= 9
 
-    monkeypatch.setattr(cli_mod, "run_pipeline", lambda cfg: (pl.DataFrame(), {}))
-    assert cli_mod.main(["--skip-github", "--skip-registries"]) == 0
+    captured_cfgs: list[models_mod.PipelineConfig] = []
+    monkeypatch.setattr(
+        cli_mod,
+        "run_pipeline",
+        lambda cfg: (captured_cfgs.append(cfg) or pl.DataFrame({"id": [1]}), {}),
+    )
+    assert cli_mod.main(["--skip-github", "--dry-run", "--only-sources", "official_mcp, glama"]) == 0
+    dry_out = json.loads(capsys.readouterr().out)
+    assert dry_out["dry_run"] is True and dry_out["gold_repos"] == 1
+    assert captured_cfgs[-1].publish_kaggle_dataset is False
+    assert captured_cfgs[-1].only_sources == ["official_mcp", "glama"]
 
     monkeypatch.setattr(cli_mod, "run_pipeline", lambda cfg: (pl.DataFrame(), {"mcp_registries": "boom"}))
     assert cli_mod.main(["--skip-github"]) == 1
@@ -57,9 +66,16 @@ def test_warm_sqlite_schema_evolution_adds_missing_columns(tmp_path: Path, monke
     models_mod.init_and_upgrade_alembic()
 
     with sqlite3.connect(db_path) as conn:
-        cols = {row[1] for row in conn.execute("PRAGMA table_info(gold_agent_repo_mart)").fetchall()}
-    assert "custom_metrics_json" in cols
-    assert "glama_urls_json" in cols
+        info = {row[1]: row for row in conn.execute("PRAGMA table_info(gold_agent_repo_mart)").fetchall()}
+        conn.execute(
+            "INSERT INTO gold_agent_repo_mart (repo_id, full_name, primary_category, stars, ecosystem_score) "
+            "VALUES (1, 'acme/old', 'mcp-server', 10, 0.5)"
+        )
+        d7 = conn.execute("SELECT stars_delta_7d FROM gold_agent_repo_mart WHERE repo_id = 1").fetchone()[0]
+    assert "custom_metrics_json" in info
+    assert "glama_urls_json" in info
+    assert "stars_delta_7d" in info
+    assert d7 is None  # Nullable evolved columns must default to NULL, not 0
 
 
 def test_lazy_glama_secret_resolution_propagates_to_sync_glama(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

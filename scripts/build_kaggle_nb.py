@@ -71,9 +71,10 @@ config = PipelineConfig(
     glama_max_pages=50,
     pulsemcp_max_pages=50,
     mcpso_max_urls=2000,
-    backfill_top_n=500,
+    backfill_top_n=750,
     readme_top_n=150,
     publish_kaggle_dataset=True,
+    publish_only_if_dq_passed=True,
 )
 
 gold_df, stage_errors = run_pipeline(config)
@@ -95,7 +96,12 @@ print(f"Registered plugins: {len(manifest.get('registered_sources', []))} source
 print(json.dumps(manifest["data_quality"], indent=2))
 print("\\n=== PREPARED KAGGLE DATASET ARTIFACTS ===")
 for fname, meta in manifest["artifacts"].items():
-    print(f"  {fname:<38} {meta['size_mb']:>8.3f} MB  sha256:{meta['sha256_prefix']}")
+    print(f"  {fname:<42} {meta['size_mb']:>8.3f} MB  sha256:{meta['sha256_prefix']}")
+
+receipt_path = WORK_DIR / "publish_receipt.json"
+if receipt_path.exists():
+    print("\\n=== KAGGLE PUBLISH RECEIPT ===")
+    print(receipt_path.read_text(encoding="utf-8"))
 
 with sqlite3.connect(DB_PATH) as conn:
     print("\\n=== TOP CATEGORIES (SQL VIEW: v_category_summary) ===")
@@ -106,6 +112,9 @@ with sqlite3.connect(DB_PATH) as conn:
         print(row)
     print("\\n=== DAILY ECOSYSTEM TREND (SQL VIEW: v_daily_ecosystem_trend) ===")
     for row in conn.execute("SELECT snapshot_date, repos_total, active_90d_repos, official_repos, listings_total, gap_repos, total_stars FROM v_daily_ecosystem_trend LIMIT 7").fetchall():
+        print(row)
+    print("\\n=== TOP 7D MOMENTUM MOVERS (SQL VIEW: v_repo_momentum) ===")
+    for row in conn.execute("SELECT full_name, primary_category, days_observed, stars, stars_delta, rank_delta FROM v_repo_momentum LIMIT 10").fetchall():
         print(row)
     print("\\n=== PIPELINE HEALTH (SQL VIEW: v_pipeline_health) ===")
     for row in conn.execute("SELECT run_id, runtime, status, duration_s, repos_total, listings_total, dq_passed FROM v_pipeline_health LIMIT 5").fetchall():

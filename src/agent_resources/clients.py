@@ -80,6 +80,7 @@ def seed_kaggle_input_db(dataset_slug: str = KAGGLE_DATASET_SLUG) -> Path | None
                 logger.warning(f"Skipping corrupted Kaggle input DB: {prev_db}")
                 continue
             shutil.copy2(prev_db, DB_PATH)
+            DB_PATH.chmod(0o644)
             logger.success(f"Seeded verified incremental DB from mounted Kaggle input: {prev_db}")
             return DB_PATH
         try:
@@ -87,6 +88,7 @@ def seed_kaggle_input_db(dataset_slug: str = KAGGLE_DATASET_SLUG) -> Path | None
             downloaded = Path(kagglehub.dataset_download(dataset_slug, path="agent_resources_medallion.db"))
             if downloaded.exists() and _sqlite_quick_check(downloaded):
                 shutil.copy2(downloaded, DB_PATH)
+                DB_PATH.chmod(0o644)
                 logger.success(f"Seeded verified incremental DB via kagglehub ({dataset_slug})")
                 return DB_PATH
         except Exception as e:
@@ -594,6 +596,7 @@ KAGGLE_ARTIFACT_FILES: tuple[str, ...] = (
     "agent_resources_medallion.db",
     "gold_agent_repo_mart.parquet",
     "gold_agent_repo_mart.csv",
+    "gold_registry_listings_mart.parquet",
     "gold_daily_repo_snapshots.parquet",
     "gold_daily_ecosystem_snapshots.parquet",
     "gold_registry_gap_mart.parquet",
@@ -604,14 +607,33 @@ KAGGLE_ARTIFACT_FILES: tuple[str, ...] = (
 )
 
 
+def write_publish_receipt(receipt: dict[str, Any], work_dir: Path | None = None) -> Path:
+    """Persist publish telemetry to publish_receipt.json without reopening the finalized SQLite DB."""
+    dst_dir = work_dir or WORK_DIR
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    path = dst_dir / "publish_receipt.json"
+    path.write_text(json.dumps(receipt, indent=2), encoding="utf-8")
+    return path
+
+
+def _is_auth_error(exc: BaseException) -> bool:
+    resp = getattr(exc, "response", None)
+    if resp is not None and getattr(resp, "status_code", None) in (401, 403):
+        return True
+    msg = str(exc).lower()
+    return "401" in msg or "403" in msg or "unauthorized" in msg or "forbidden" in msg
+
+
 def publish_kaggle_dataset(
     dataset_slug: str = KAGGLE_DATASET_SLUG,
     version_notes: str = "",
     artifact_files: Sequence[str] = KAGGLE_ARTIFACT_FILES,
     work_dir: Path | None = None,
+    max_attempts: int = 3,
 ) -> dict[str, Any]:
     """Stage clean exported dataset artifacts and publish/update a Kaggle Dataset version via kagglehub."""
     src_dir = work_dir or WORK_DIR
+    dataset_url = f"https://www.kaggle.com/datasets/{dataset_slug}"
     token = get_secret(("KAGGLE_API_TOKEN",), "Kaggle API token")
     username: str | None = None
     api_key: str | None = None
@@ -630,30 +652,75 @@ def publish_kaggle_dataset(
             "Skipping Kaggle Dataset publish: no KAGGLE_API_TOKEN or KAGGLE_USERNAME+KAGGLE_KEY found. "
             "Add them in Kaggle Add-ons -> Secrets to automatically publish new dataset versions."
         )
-        return {"published": False, "reason": "missing_credentials", "dataset_slug": dataset_slug}
+        receipt: dict[str, Any] = {
+            "published": False,
+            "dataset_slug": dataset_slug,
+            "reason": "missing_credentials",
+            "version_notes": "",
+            "files_uploaded": [],
+            "dataset_url": dataset_url,
+            "published_at": utcnow().isoformat(),
+        }
+        write_publish_receipt(receipt, src_dir)
+        return receipt
 
     staged_files = [fname for fname in artifact_files if (src_dir / fname).exists()]
     if not staged_files:
         logger.warning(f"Skipping Kaggle Dataset publish: no exported artifacts found in {src_dir}.")
-        return {"published": False, "reason": "no_artifacts", "dataset_slug": dataset_slug}
+        receipt = {
+            "published": False,
+            "dataset_slug": dataset_slug,
+            "reason": "no_artifacts",
+            "version_notes": "",
+            "files_uploaded": [],
+            "dataset_url": dataset_url,
+            "published_at": utcnow().isoformat(),
+        }
+        write_publish_receipt(receipt, src_dir)
+        return receipt
 
     stage_dir = src_dir / "_kaggle_upload_stage"
     if stage_dir.exists():
         shutil.rmtree(stage_dir)
     stage_dir.mkdir(parents=True, exist_ok=True)
     notes = version_notes or f"Automated Medallion refresh (v{__version__})"
+    attempts = max(1, max_attempts)
     try:
         for fname in staged_files:
             shutil.copy2(src_dir / fname, stage_dir / fname)
         import kagglehub  # ty: ignore[import-not-found]
-        kagglehub.dataset_upload(dataset_slug, str(stage_dir), version_notes=notes)
+        for attempt in range(1, attempts + 1):
+            try:
+                kagglehub.dataset_upload(dataset_slug, str(stage_dir), version_notes=notes)
+                break
+            except Exception as exc:
+                if _is_auth_error(exc) or attempt >= attempts:
+                    fail_receipt: dict[str, Any] = {
+                        "published": False,
+                        "dataset_slug": dataset_slug,
+                        "reason": f"{type(exc).__name__}: {exc}",
+                        "version_notes": notes,
+                        "files_uploaded": [],
+                        "dataset_url": dataset_url,
+                        "published_at": utcnow().isoformat(),
+                    }
+                    write_publish_receipt(fail_receipt, src_dir)
+                    raise
+                backoff = min(2.0 ** attempt, 10.0)
+                logger.warning(f"Kaggle upload attempt {attempt}/{attempts} failed ({type(exc).__name__}); retrying in {backoff:.1f}s")
+                time.sleep(backoff)
     finally:
         shutil.rmtree(stage_dir, ignore_errors=True)
 
-    logger.success(f"Published Kaggle Dataset 'https://www.kaggle.com/datasets/{dataset_slug}' ({len(staged_files)} files): {notes}")
-    return {
+    logger.success(f"Published Kaggle Dataset '{dataset_url}' ({len(staged_files)} files): {notes}")
+    ok_receipt: dict[str, Any] = {
         "published": True,
         "dataset_slug": dataset_slug,
+        "reason": "",
         "version_notes": notes,
-        "files_uploaded": staged_files,
+        "files_uploaded": sorted(staged_files),
+        "dataset_url": dataset_url,
+        "published_at": utcnow().isoformat(),
     }
+    write_publish_receipt(ok_receipt, src_dir)
+    return ok_receipt

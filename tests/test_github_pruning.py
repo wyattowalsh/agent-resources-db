@@ -165,3 +165,149 @@ def test_registry_cursor_extract_and_pipeline_skip_branches(tmp_path: Path, monk
     assert gold_mod.build_gold_marts().height == 0
 
 
+def test_registry_multipage_pagination_and_wrappers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cover multi-page cursor loops, skills.sh error path, mcp.so sub-sitemap, and batch wrappers."""
+    db_path = tmp_path / "reg_pages.db"
+    alembic_dir = tmp_path / "alembic"
+    for mod in (clients_mod, models_mod):
+        monkeypatch.setattr(mod, "DB_PATH", db_path, raising=False)
+        monkeypatch.setattr(mod, "WORK_DIR", tmp_path, raising=False)
+        monkeypatch.setattr(mod, "ALEMBIC_DIR", alembic_dir, raising=False)
+    eng = models_mod.create_engine(f"sqlite:///{db_path}", connect_args={"check_same_thread": False})
+    for mod in (models_mod, reg_mod):
+        monkeypatch.setattr(mod, "engine", eng)
+    models_mod.init_and_upgrade_alembic()
+
+    monkeypatch.setattr(reg_mod.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(clients_mod, "GLAMA_API_KEY", "g-key")
+    monkeypatch.setattr(clients_mod, "PULSEMCP_API_KEY", "p-key")
+
+    off_calls: list[dict | None] = []
+
+    def _off_get(path: str, params: dict | None = None) -> dict:
+        off_calls.append(params)
+        if not params or not params.get("cursor"):
+            return {"servers": [{"server": {"name": "s1", "version": "1.0"}}], "metadata": {"nextCursor": "c2"}}
+        return {"servers": [{"server": {"name": "s2", "version": "1.0"}}], "metadata": {"nextCursor": ""}}
+
+    def _glama_get(path: str, params: dict | None = None) -> dict:
+        if not params or not params.get("after"):
+            return {"servers": [{"id": "g1", "name": "G1", "namespace": "@a", "slug": "b"}], "pageInfo": {"hasNextPage": True, "endCursor": "gc2"}}
+        return {"servers": [{"id": "g2", "name": "G2", "namespace": "@a", "slug": "c"}], "pageInfo": {"hasNextPage": False, "endCursor": ""}}
+
+    def _pulse_get(path: str, params: dict | None = None) -> dict:
+        if not params or not params.get("cursor"):
+            return {"servers": [{"name": "p1"}], "metadata": {"nextCursor": "pc2"}}
+        return {"servers": [{"name": "p2"}], "metadata": {"nextCursor": ""}}
+
+    monkeypatch.setattr(reg_mod, "official_mcp_get", _off_get)
+    monkeypatch.setattr(reg_mod, "glama_get", _glama_get)
+    monkeypatch.setattr(reg_mod, "pulsemcp_get", _pulse_get)
+    monkeypatch.setattr(reg_mod, "gh_get", lambda path, params=None: {"truncated": False, "tree": []})
+    monkeypatch.setattr(reg_mod, "gh_get_raw", lambda path: "[]")
+
+    reg_mod.run_mcp_registries(official_max_pages=2, glama_max_pages=2, pulsemcp_max_pages=2, reset_cursors=True)
+    assert len(off_calls) == 2
+
+    monkeypatch.setattr(reg_mod, "SKILLS_SH_SEED_QUERIES", ["ok_q", "err_q"])
+
+    async def _fake_map(items, base_url, headers, worker, controller, desc="", max_retries=3):
+        return [
+            ("ok_q", {"skills": [{"source": "acme/repo", "name": "sk1", "installs": 10}]}, None),
+            ("err_q", None, RuntimeError("upstream 502")),
+        ]
+
+    monkeypatch.setattr(reg_mod, "async_http2_map", _fake_map)
+
+    def _stealth(url: str) -> str:
+        if url.endswith("sitemap.xml"):
+            return f"<sitemapindex><sitemap><loc>{HTTPS}mcp.so/sitemap-servers.xml</loc></sitemap></sitemapindex>"
+        return f"<urlset><url><loc>{HTTPS}mcp.so/server/demo/acme</loc></url></urlset>"
+
+    monkeypatch.setattr(reg_mod, "stealth_get_text", _stealth)
+    reg_mod.run_directories_and_skills(mcpso_max_urls=10, force_refetch=True)
+
+
+def test_backfill_and_readmes_etag_304_and_stale_refresh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Exercise ETag capture, 304 Not Modified on backfill & README, and stale refresh."""
+    from datetime import UTC, datetime, timedelta
+
+    db_path = tmp_path / "etag.db"
+    alembic_dir = tmp_path / "alembic"
+    for mod in (clients_mod, models_mod):
+        monkeypatch.setattr(mod, "DB_PATH", db_path, raising=False)
+        monkeypatch.setattr(mod, "WORK_DIR", tmp_path, raising=False)
+        monkeypatch.setattr(mod, "ALEMBIC_DIR", alembic_dir, raising=False)
+    eng = models_mod.create_engine(f"sqlite:///{db_path}", connect_args={"check_same_thread": False})
+    for mod in (models_mod, gh_mod):
+        monkeypatch.setattr(mod, "engine", eng)
+    models_mod.init_and_upgrade_alembic()
+
+    old_ts = datetime.now(UTC) - timedelta(days=30)
+    with Session(eng) as sess:
+        sess.add(SilverRepo(id=2001, full_name="acme/stale", full_name_lower="acme/stale", stars=500, updated_at=old_ts))
+        sess.add(SilverRepo(id=2002, full_name="acme/large", full_name_lower="acme/large", stars=400, updated_at=datetime.now(UTC)))
+        sess.add(models_mod.SilverRepoReadme(repo_id=2001, readme_sha="prev", readme_chars=9, readme_text="# Keep me"))
+        sess.merge(BronzeFetchLog(cache_key="gh:backfill:acme/stale", source="github", http_status=200, etag="e-repo", fetched_at=old_ts))
+        sess.merge(BronzeFetchLog(cache_key="gh:readme:2001", source="github", http_status=200, etag="e-doc", fetched_at=old_ts))
+        sess.add(SilverRegistryListing(source="official_mcp", external_id="g1", github_full_name_lower="acme/gap", is_official=True))
+        sess.commit()
+
+    seen_inm: dict[str, str | None] = {}
+
+    class _FakeClient:
+        async def get(self, path: str, headers: dict[str, str] | None = None) -> httpx.Response:
+            seen_inm[path] = (headers or {}).get("If-None-Match")
+            req = httpx.Request("GET", f"{HTTPS}api.example.test{path}")
+            if path == "/repos/acme/stale":
+                return httpx.Response(304, headers={"ETag": "e-repo"}, request=req)
+            if path == "/repos/acme/gap":
+                return httpx.Response(
+                    200,
+                    headers={"ETag": "e-new"},
+                    json={
+                        "id": 2004, "full_name": "acme/gap", "html_url": f"{HTTPS}example.test/acme/gap",
+                        "description": "Gap", "stargazers_count": 250, "forks_count": 20, "open_issues_count": 1,
+                        "language": "Python", "license": {"spdx_id": "MIT"}, "archived": False, "fork": False,
+                        "topics": ["mcp-server", "new-topic"], "created_at": "2026-01-01T00:00:00Z", "pushed_at": "2026-12-01T00:00:00Z",
+                    },
+                    request=req,
+                )
+            if path == "/repos/acme/stale/readme":
+                return httpx.Response(304, headers={"ETag": "e-doc"}, request=req)
+            if path == "/repos/acme/large/readme":
+                return httpx.Response(200, headers={"ETag": "e-big"}, text="A" * 160_000, request=req)
+            if path == "/repos/acme/gap/readme":
+                return httpx.Response(200, headers={"ETag": "e-g"}, text="# Gap", request=req)
+            return httpx.Response(404, request=req)
+
+    async def _run_workers(items, base_url, headers, worker, controller, desc="", max_retries=3):
+        client = _FakeClient()
+        out = []
+        for it in items:
+            try:
+                out.append((it, await worker(client, it), None))
+            except Exception as exc:
+                out.append((it, None, exc))
+        return out
+
+    monkeypatch.setattr(gh_mod, "async_http2_map", _run_workers)
+    monkeypatch.setattr(gh_mod, "get_github_delays", lambda: (0.01, 0.01))
+
+    gh_mod.run_backfill_and_readmes(backfill_top_n=10, readme_top_n=10, cache_ttl_hours=24.0, refresh_stale_top_n=5, stale_ttl_hours=168.0)
+
+    assert seen_inm["/repos/acme/stale"] == "e-repo"
+    assert seen_inm["/repos/acme/stale/readme"] == "e-doc"
+    with Session(eng) as sess:
+        log_304 = sess.get(BronzeFetchLog, "gh:backfill:acme/stale")
+        assert log_304 is not None and log_304.http_status == 304
+        log_new = sess.get(BronzeFetchLog, "gh:backfill:acme/gap")
+        assert log_new is not None and log_new.etag == "e-new"
+        doc_304 = sess.get(BronzeFetchLog, "gh:readme:2001")
+        assert doc_304 is not None and doc_304.http_status == 304
+        doc_big = sess.get(models_mod.SilverRepoReadme, 2002)
+        assert doc_big is not None and doc_big.readme_chars == 160_000 and "truncated" in doc_big.readme_text
+
+
+
+

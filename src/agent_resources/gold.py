@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import datetime
+from datetime import date, datetime, timedelta
 
 import numpy as np
 import polars as pl
@@ -55,6 +55,7 @@ from .schemas import (
     validate_daily_ecosystem_snapshots,
     validate_daily_repo_snapshots,
     validate_gold_mart,
+    validate_registry_listings_mart,
     validate_topic_mart,
 )
 
@@ -424,6 +425,54 @@ def build_gold_marts(
         *[pl.Series(col_name, vals) for col_name, vals in extra_metric_cols.items()],
     ).sort(["ecosystem_score", "stars"], descending=True)
 
+    # Materialize trailing up-to-7d momentum from prior daily snapshots (0 scoring weight; None on Day 1)
+    snapshot_date = now_ts.strftime("%Y-%m-%d")
+    today_d = date.fromisoformat(snapshot_date)
+    cutoff_date = (today_d - timedelta(days=7)).isoformat()
+    with Session(engine) as session:
+        prior_snaps = session.exec(
+            select(GoldDailyRepoSnapshot).where(col(GoldDailyRepoSnapshot.snapshot_date) < snapshot_date)
+        ).all()
+
+    has_any_prior = len(prior_snaps) > 0
+    has_pre_cutoff = any(s.snapshot_date < cutoff_date for s in prior_snaps)
+    seen_before_cutoff = {s.repo_id for s in prior_snaps if s.snapshot_date < cutoff_date}
+    baseline_by_repo: dict[int, GoldDailyRepoSnapshot] = {}
+    for snap in prior_snaps:
+        if snap.snapshot_date >= cutoff_date:
+            cur_base = baseline_by_repo.get(snap.repo_id)
+            if cur_base is None or snap.snapshot_date < cur_base.snapshot_date:
+                baseline_by_repo[snap.repo_id] = snap
+
+    mom_win: list[int] = []
+    stars_d7: list[int | None] = []
+    dl_d7: list[int | None] = []
+    rank_d7: list[int | None] = []
+    new_7d: list[bool] = []
+    for rank_idx, row in enumerate(gold_df.iter_rows(named=True), start=1):
+        rid = int(row["id"])
+        base = baseline_by_repo.get(rid)
+        if base is not None:
+            mom_win.append((today_d - date.fromisoformat(base.snapshot_date)).days)
+            stars_d7.append(int(row["stars"]) - int(base.stars))
+            dl_d7.append(int(row["total_downloads"]) - int(base.total_downloads))
+            rank_d7.append(int(base.rank_overall) - rank_idx)
+            new_7d.append(has_pre_cutoff and rid not in seen_before_cutoff)
+        else:
+            mom_win.append(0)
+            stars_d7.append(None)
+            dl_d7.append(None)
+            rank_d7.append(None)
+            new_7d.append(has_any_prior)
+
+    gold_df = gold_df.with_columns(
+        pl.Series("momentum_window_days", mom_win, dtype=pl.Int64),
+        pl.Series("stars_delta_7d", stars_d7, dtype=pl.Int64),
+        pl.Series("downloads_delta_7d", dl_d7, dtype=pl.Int64),
+        pl.Series("rank_delta_7d", rank_d7, dtype=pl.Int64),
+        pl.Series("is_new_7d", new_7d, dtype=pl.Boolean),
+    )
+
     # Atomic bulk rebuild of GoldAgentRepoMart using add_all (5-10x faster than merge)
     gold_objects = [
         GoldAgentRepoMart(
@@ -440,6 +489,11 @@ def build_gold_marts(
             total_tools=int(row["total_tools"]), total_remotes=int(row["total_remotes"]),
             sources_json=json.dumps(row["sources"]), glama_urls_json=json.dumps(row["glama_urls"]),
             ecosystem_score=float(row["ecosystem_score"]),
+            momentum_window_days=int(row["momentum_window_days"]),
+            stars_delta_7d=row["stars_delta_7d"],
+            downloads_delta_7d=row["downloads_delta_7d"],
+            rank_delta_7d=row["rank_delta_7d"],
+            is_new_7d=bool(row["is_new_7d"]),
             custom_metrics_json=json.dumps({col: float(row[col]) for col in extra_metric_cols}),
             discovery_source=row["discovery_source"],
             built_at=utcnow(),
@@ -458,7 +512,6 @@ def build_gold_marts(
     # Record run telemetry + idempotent UTC daily snapshots (per-repo & macro ecosystem)
     stage_errs = stage_errors or {}
     finished = utcnow()
-    snapshot_date = finished.strftime("%Y-%m-%d")
     approved_topics_n = sum(1 for t in topic_rows if t.get("status") == "keep")
     run_status = "success" if (dq_report["passed"] and not stage_errs) else "partial"
 
@@ -535,6 +588,24 @@ def build_gold_marts(
 
     gold_df.write_parquet(WORK_DIR / "gold_agent_repo_mart.parquet")
     gap_mart_df.write_parquet(WORK_DIR / "gold_registry_gap_mart.parquet")
+    if reg_rows:
+        listings_mart_df = (
+            pl.DataFrame(reg_rows)
+            .join(
+                gold_df.select([
+                    pl.col("full_name_lower").alias("_g_key"),
+                    pl.col("stars").alias("repo_stars"),
+                    pl.col("primary_category").alias("repo_primary_category"),
+                    pl.col("ecosystem_score").alias("repo_ecosystem_score"),
+                ]),
+                left_on="github_full_name_lower",
+                right_on="_g_key",
+                how="left",
+            )
+            .sort(["is_official", "downloads", "repo_stars"], descending=True, nulls_last=True)
+        )
+        validate_registry_listings_mart(listings_mart_df)
+        listings_mart_df.write_parquet(WORK_DIR / "gold_registry_listings_mart.parquet")
     if all_repo_snaps:
         repo_snaps_df = pl.DataFrame(all_repo_snaps).sort(["snapshot_date", "rank_overall"])
         validate_daily_repo_snapshots(repo_snaps_df)
@@ -561,18 +632,22 @@ def build_gold_marts(
         WORK_DIR / "gold_agent_repo_mart.csv"
     )
 
-    # Prepare connected Kaggle Dataset metadata right in WORK_DIR
+    # Prepare connected Kaggle Dataset metadata right in WORK_DIR with live stats & quickstart
     dataset_meta = {
         "title": "AI Agent Resources DB (GitHub + MCP + Skills Medallion)",
         "id": KAGGLE_DATASET_SLUG,
         "licenses": [{"name": "MIT"}],
         "subtitle": "Daily-updated Medallion SQLite + Parquet catalog of AI agent repos, MCP servers, skills, and plugins.",
         "description": (
-            "Continuously refreshed Medallion (Bronze/Silver/Gold) SQLite database and Parquet marts "
-            "aggregating AI agent GitHub repositories merged with Official MCP Registry, Glama.ai, "
-            "PulseMCP, Anthropic Official, OpenAI Official, skills.sh, mcp.so, and sickn33/agentic-awesome-skills, "
-            "including daily per-repo and ecosystem time-series snapshots. "
-            "Attribution: MCP directory data includes records from Glama (https://glama.ai) with canonical glama_url links preserved."
+            f"Continuously refreshed Medallion (Bronze/Silver/Gold) SQLite database and Parquet marts "
+            f"(schema v3.0.0, pkg v{__version__}, snapshot {snapshot_date}) indexing "
+            f"{gold_df.height:,} active GitHub repos, {len(reg_rows):,} external registry listings, "
+            f"and {len(all_eco_snaps)} daily snapshot(s) across Official MCP Registry, Glama.ai, "
+            f"PulseMCP v0.1, Anthropic Official, OpenAI Official, skills.sh, mcp.so, and sickn33/agentic-awesome-skills.\n\n"
+            f"Quickstart (Polars): `pl.read_parquet('gold_agent_repo_mart.parquet')` or "
+            f"`pl.read_parquet('gold_registry_listings_mart.parquet')`.\n"
+            f"Quickstart (SQLite): `SELECT * FROM v_repo_momentum LIMIT 20;` on `agent_resources_medallion.db`.\n\n"
+            f"Attribution: MCP directory data includes records from Glama (https://glama.ai) with canonical glama_url links preserved."
         ),
     }
     (WORK_DIR / "dataset-metadata.json").write_text(json.dumps(dataset_meta, indent=2), encoding="utf-8")
@@ -594,7 +669,7 @@ def build_gold_marts(
     }
 
     manifest = {
-        "schema_version": "2.2.0",
+        "schema_version": "3.0.0",
         "package_version": __version__,
         "alembic_revision": "0001_medallion",
         "snapshot_date": snapshot_date,

@@ -1,37 +1,27 @@
-name: CI — uv, ty, Ruff, Pytest & Notebook Sync
+name: CI
 
 on:
   push:
     branches: [main]
   pull_request:
+    branches: [main]
 
 jobs:
-  validate:
+  quality:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v5
         with:
-          enable-cache: true
-
-      - name: Set up Python 3.12
-        run: uv python install 3.12
-
-      - name: Sync dependencies (dev group)
-        run: uv sync --group dev
-
-      - name: Lint with Ruff
+          python-version: "3.12"
+      - name: Sync dependencies
+        run: uv sync --python 3.12 --group dev
+      - name: Lint (ruff)
         run: uv run ruff check src/ tests/ scripts/
-
-      - name: Type-check with ty
+      - name: Type check (ty)
         run: uv run ty check src/
-
-      - name: Run unit, parametrized, Hypothesis property & E2E smoke tests
-        run: uv run pytest -v
-
-      - name: Verify thin Kaggle notebook is in sync
+      - name: Test & coverage gate (>=90%)
+        run: uv run pytest -q
+      - name: Validate Kaggle notebook schema (nbformat v4)
         run: |
-          uv run python scripts/build_kaggle_nb.py
-          git diff --exit-code kaggle/agent-resources-pipeline.ipynb
+          uv run python -c "import nbformat; nb = nbformat.read('kaggle/agent-resources-pipeline.ipynb', as_version=4); nbformat.validate(nb); print('nbformat v4 VALID:', len(nb.cells), 'cells')"

@@ -58,28 +58,44 @@ def test_daily_snapshots_multiday_idempotency_and_momentum(tmp_path: Path, monke
         sess.commit()
 
     monkeypatch.setattr(gold_mod, "utcnow", lambda: day1)
-    build_gold_marts(run_started_at=day1)
+    gold_day1 = build_gold_marts(run_started_at=day1)
+    assert gold_day1["momentum_window_days"].to_list() == [0, 0]
+    assert gold_day1["stars_delta_7d"].to_list() == [None, None]
+    assert gold_day1["is_new_7d"].to_list() == [False, False]
 
-    # Day 2: alpha-mcp surges by +250 stars (overtaking beta-agent in rank!)
+    # Day 2: alpha-mcp surges by +250 stars (overtaking beta-agent in rank!), plus new repo gamma joins
     raw_a_day2 = {**raw_a, "stargazers_count": 350, "pushed_at": "2026-12-09T00:00:00Z"}
+    raw_c = {
+        "id": 5003, "full_name": "acme/gamma-skill", "html_url": "",
+        "description": "Agent skill", "stargazers_count": 50, "forks_count": 5, "open_issues_count": 0,
+        "language": "Python", "license": {"spdx_id": "MIT"}, "archived": False, "fork": False,
+        "topics": ["agent-skills"], "created_at": "2026-12-09T00:00:00Z", "pushed_at": "2026-12-09T00:00:00Z",
+    }
     with models_mod.Session(models_mod.engine) as sess:
         models_mod.upsert_silver_repo(sess, raw_a_day2)
+        models_mod.upsert_silver_repo(sess, raw_c)
         sess.commit()
 
     monkeypatch.setattr(gold_mod, "utcnow", lambda: day2)
     build_gold_marts(run_started_at=day2)
     # Re-run on Day 2 to verify same-day idempotency (zero duplicate rows)
-    build_gold_marts(run_started_at=day2)
+    gold_day2 = build_gold_marts(run_started_at=day2)
+    day2_by_name = {r["full_name"]: r for r in gold_day2.iter_rows(named=True)}
+    assert day2_by_name["acme/alpha-mcp"]["momentum_window_days"] == 1
+    assert day2_by_name["acme/alpha-mcp"]["stars_delta_7d"] == 250
+    assert day2_by_name["acme/alpha-mcp"]["rank_delta_7d"] == 1
+    assert day2_by_name["acme/gamma-skill"]["stars_delta_7d"] is None
+    assert day2_by_name["acme/gamma-skill"]["is_new_7d"] is True
 
     assert (tmp_path / "gold_daily_repo_snapshots.parquet").exists()
     assert (tmp_path / "gold_daily_ecosystem_snapshots.parquet").exists()
     snaps_df = pl.read_parquet(tmp_path / "gold_daily_repo_snapshots.parquet")
-    assert snaps_df.height == 4  # 2 repos x 2 distinct UTC days
+    assert snaps_df.height == 5  # 2 repos Day 1 + 3 repos Day 2
 
     with sqlite3.connect(db_path) as conn:
         eco_days = conn.execute("SELECT snapshot_date, repos_total, total_stars FROM v_daily_ecosystem_trend").fetchall()
         assert len(eco_days) == 2
-        assert eco_days[0][0] == "2026-12-09" and eco_days[0][2] == 550
+        assert eco_days[0][0] == "2026-12-09" and eco_days[0][2] == 600
         assert eco_days[1][0] == "2026-12-08" and eco_days[1][2] == 300
 
         mom = conn.execute("SELECT full_name, days_observed, stars_delta, rank_delta FROM v_repo_momentum").fetchall()
@@ -87,9 +103,17 @@ def test_daily_snapshots_multiday_idempotency_and_momentum(tmp_path: Path, monke
         assert by_name["acme/alpha-mcp"] == ("acme/alpha-mcp", 2, 250, 1)
         assert by_name["acme/beta-agent"] == ("acme/beta-agent", 2, 0, -1)
 
-    # Verify upsert_silver_repo refreshes is_fork & url on existing rows
+    # Verify upsert_silver_repo refreshes is_fork & url and v_repo_momentum excludes newly forked/archived repos
     with models_mod.Session(models_mod.engine) as sess:
         models_mod.upsert_silver_repo(sess, {**raw_b, "fork": True, "html_url": "/acme/beta-fork"})
         sess.commit()
         refreshed = sess.get(models_mod.SilverRepo, 5002)
         assert refreshed is not None and refreshed.is_fork is True and refreshed.url == "/acme/beta-fork"
+
+    day3 = datetime(2026, 12, 10, 12, 0, 0, tzinfo=UTC)
+    monkeypatch.setattr(gold_mod, "utcnow", lambda: day3)
+    build_gold_marts(run_started_at=day3)
+    with sqlite3.connect(db_path) as conn:
+        mom_names = {r[0] for r in conn.execute("SELECT full_name FROM v_repo_momentum").fetchall()}
+    assert "acme/beta-agent" not in mom_names
+

@@ -88,6 +88,24 @@ class GoldDailyEcosystemSnapshotSchema(pa.DataFrameModel):
         strict = False
 
 
+class GoldRegistryListingMartSchema(pa.DataFrameModel):
+    """Contract for gold_registry_listings_mart.parquet (listing-level monorepo-aware mart)."""
+
+    source: str = pa.Field(str_length={"min_value": 2}, description="Upstream directory slug")
+    external_id: str = pa.Field(str_length={"min_value": 1}, description="Source-unique listing identifier")
+    listing_type: str = pa.Field(str_length={"min_value": 1}, description="Normalized listing type (mcp_server, skill, plugin, connector)")
+    name: str = pa.Field(description="Listing slug or package name")
+    downloads: int = pa.Field(ge=0, description="Reported downloads or skill installs")
+    tools_count: int = pa.Field(ge=0, description="Number of MCP tools exposed")
+    remotes_count: int = pa.Field(ge=0, description="Number of remote MCP endpoints")
+    is_official: bool = pa.Field(description="True if official or vendor-curated listing")
+    is_deprecated: bool = pa.Field(description="True if upstream catalog is deprecated")
+
+    class Config:  # ty: ignore[incompatible-attribute-override]
+        coerce = True
+        strict = False
+
+
 def validate_gold_mart(df: pl.DataFrame) -> DataFrame[GoldAgentRepoMartSchema]:
     """Validate Gold mart DataFrame against Pandera Polars schema before Parquet/CSV export."""
     return GoldAgentRepoMartSchema.validate(df)
@@ -106,3 +124,8 @@ def validate_daily_repo_snapshots(df: pl.DataFrame) -> DataFrame[GoldDailyRepoSn
 def validate_daily_ecosystem_snapshots(df: pl.DataFrame) -> DataFrame[GoldDailyEcosystemSnapshotSchema]:
     """Validate daily macro ecosystem snapshot time-series against Pandera Polars schema."""
     return GoldDailyEcosystemSnapshotSchema.validate(df)
+
+
+def validate_registry_listings_mart(df: pl.DataFrame) -> DataFrame[GoldRegistryListingMartSchema]:
+    """Validate listing-level Gold mart against Pandera Polars schema."""
+    return GoldRegistryListingMartSchema.validate(df)

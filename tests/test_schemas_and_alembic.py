@@ -19,7 +19,10 @@ from agent_resources.models import (
     BronzeSourcePayload,
     DataQualityReport,
     GoldAgentRepoMart,
+    GoldDailyEcosystemSnapshot,
+    GoldDailyRepoSnapshot,
     PipelineConfig,
+    PublishReceipt,
     SilverRegistryListing,
     SilverRepo,
     SilverRepoReadme,
@@ -32,7 +35,7 @@ from agent_resources.models import (
     upsert_bronze,
 )
 from agent_resources.plugins import MetricSpec, SourceSpec, TaxonomyRule
-from agent_resources.schemas import validate_gold_mart, validate_topic_mart
+from agent_resources.schemas import validate_gold_mart, validate_registry_listings_mart, validate_topic_mart
 
 pytestmark = pytest.mark.unit
 
@@ -65,6 +68,7 @@ def test_classify_repo_taxonomy_variants(
     [
         PipelineConfig,
         DataQualityReport,
+        PublishReceipt,
         SourceSpec,
         MetricSpec,
         TaxonomyRule,
@@ -77,6 +81,8 @@ def test_classify_repo_taxonomy_variants(
         SilverRepoTopic,
         SilverRegistryListing,
         GoldAgentRepoMart,
+        GoldDailyRepoSnapshot,
+        GoldDailyEcosystemSnapshot,
     ],
 )
 def test_every_model_field_has_description(model_cls: type) -> None:
@@ -139,6 +145,25 @@ def test_pandera_gold_and_topic_schemas() -> None:
         ]
     )
     assert validate_topic_mart(good_topic).height == 1
+
+    good_listing = pl.DataFrame(
+        [
+            {
+                "source": "official_mcp",
+                "external_id": "srv_1",
+                "listing_type": "mcp_server",
+                "name": "filesystem",
+                "downloads": 100,
+                "tools_count": 5,
+                "remotes_count": 1,
+                "is_official": True,
+                "is_deprecated": False,
+            }
+        ]
+    )
+    assert validate_registry_listings_mart(good_listing).height == 1
+    with pytest.raises(pa_errors.SchemaError):
+        validate_registry_listings_mart(good_listing.with_columns(pl.lit(-1).alias("downloads")))
 
 
 def test_alembic_bronze_cache_and_sqlite_finalize(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

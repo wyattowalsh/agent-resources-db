@@ -458,14 +458,25 @@ def run_backfill_and_readmes(
             to_backfill.extend(f for f in stale_targets if f not in seen_bf)
 
         known_topics = set(session.exec(select(SilverTopic.name)).all())
-        ok_n, skip_n = 0, 0
+        ok_n, not_mod_n, skip_n = 0, 0, 0
         max_conc = 6 if core_delay <= 0.3 else 2
         ctrl = AdaptiveRateController(max_concurrency=max_conc, base_delay_s=core_delay / max_conc)
 
+        bf_etags: dict[str, str] = {}
+        for full_lower in to_backfill:
+            if (prev_log := session.get(BronzeFetchLog, f"gh:backfill:{full_lower}")) is not None and prev_log.etag:
+                bf_etags[full_lower] = prev_log.etag
+
         async def _fetch_repo(client: httpx.AsyncClient, full_lower: str) -> dict:
-            resp = await client.get(f"/repos/{full_lower}")
+            hdrs = {"If-None-Match": bf_etags[full_lower]} if full_lower in bf_etags else {}
+            resp = await client.get(f"/repos/{full_lower}", headers=hdrs)
+            if resp.status_code == 304:
+                return {"_not_modified": True, "_etag": resp.headers.get("ETag") or bf_etags.get(full_lower, "")}
             resp.raise_for_status()
-            return resp.json()
+            data = resp.json()
+            if isinstance(data, dict) and (etag := resp.headers.get("ETag")):
+                data["_etag"] = etag
+            return data
 
         bf_results = run_async(
             async_http2_map(to_backfill, "https://api.github.com", GH_HEADERS, _fetch_repo, ctrl, desc="Backfilling gap repos (HTTP/2)")
@@ -473,6 +484,14 @@ def run_backfill_and_readmes(
         for full_lower, raw, exc in bf_results:
             ckey = f"gh:backfill:{full_lower}"
             if exc is None and isinstance(raw, dict):
+                etag = str(raw.get("_etag") or bf_etags.get(full_lower) or "")
+                if raw.get("_not_modified"):
+                    existing_repo = session.exec(select(SilverRepo).where(SilverRepo.full_name_lower == full_lower)).first()
+                    if existing_repo is not None:
+                        existing_repo.updated_at = utcnow()
+                    session.merge(BronzeFetchLog(cache_key=ckey, source="github", endpoint="/repos/{owner}/{repo}", http_status=304, item_count=0, etag=etag))
+                    not_mod_n += 1
+                    continue
                 rid = upsert_silver_repo(session, raw, discovery_source="registry_backfill")
                 for raw_tag in raw.get("topics") or []:
                     tag = raw_tag.strip().lower()
@@ -481,7 +500,7 @@ def run_backfill_and_readmes(
                         known_topics.add(tag)
                     if tag and session.get(SilverRepoTopic, (rid, tag, "registry_backfill")) is None:
                         session.add(SilverRepoTopic(repo_id=rid, topic_name=tag, source="registry_backfill"))
-                session.merge(BronzeFetchLog(cache_key=ckey, source="github", endpoint="/repos/{owner}/{repo}", http_status=200, item_count=1))
+                session.merge(BronzeFetchLog(cache_key=ckey, source="github", endpoint="/repos/{owner}/{repo}", http_status=200, item_count=1, etag=etag))
                 ok_n += 1
             elif isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (404, 410, 451):
                 session.merge(BronzeFetchLog(cache_key=ckey, source="github", endpoint="/repos/{owner}/{repo}", http_status=exc.response.status_code, item_count=0))
@@ -497,22 +516,50 @@ def run_backfill_and_readmes(
             (r.id, r.full_name) for r in top_repos[:readme_top_n]
             if not is_cache_fresh(session, f"gh:readme:{r.id}", ttl_hours=cache_ttl_hours)
         ]
+        rm_etags: dict[int, str] = {}
+        for rid, _fn in rm_targets:
+            if (prev_rm := session.get(BronzeFetchLog, f"gh:readme:{rid}")) is not None and prev_rm.etag:
+                rm_etags[rid] = prev_rm.etag
 
-        async def _fetch_readme(client: httpx.AsyncClient, pair: tuple[int, str]) -> str:
-            resp = await client.get(f"/repos/{pair[1]}/readme", headers={"Accept": "application/vnd.github.raw+json"})
+        async def _fetch_readme(client: httpx.AsyncClient, pair: tuple[int, str]) -> tuple[str | None, str]:
+            hdrs = {"Accept": "application/vnd.github.raw+json"}
+            if pair[0] in rm_etags:
+                hdrs["If-None-Match"] = rm_etags[pair[0]]
+            resp = await client.get(f"/repos/{pair[1]}/readme", headers=hdrs)
+            if resp.status_code == 304:
+                return None, resp.headers.get("ETag") or rm_etags.get(pair[0], "")
             resp.raise_for_status()
-            return resp.text
+            return resp.text, resp.headers.get("ETag") or ""
 
         rm_results = run_async(
             async_http2_map(rm_targets, "https://api.github.com", GH_HEADERS, _fetch_readme, ctrl, desc="Caching top READMEs (HTTP/2)")
         )
-        rm_ok, rm_skip = 0, 0
-        for (repo_id, _full_name), md_text, exc in rm_results:
+        rm_ok, rm_not_mod, rm_skip = 0, 0, 0
+        for (repo_id, _full_name), payload, exc in rm_results:
             ckey = f"gh:readme:{repo_id}"
-            if exc is None and isinstance(md_text, str):
+            if exc is None and isinstance(payload, tuple):
+                md_text, etag = payload
+                if md_text is None:
+                    session.merge(BronzeFetchLog(cache_key=ckey, source="github", endpoint="/repos/{owner}/{repo}/readme", http_status=304, item_count=0, etag=etag))
+                    rm_not_mod += 1
+                    continue
                 true_len = len(md_text)
                 if true_len > MAX_README_CHARS:
                     md_text = md_text[:MAX_README_CHARS] + "\n\n<!-- truncated by agent-resources-db -->"
+                session.merge(
+                    SilverRepoReadme(
+                        repo_id=repo_id,
+                        readme_sha=payload_sha256(md_text)[:16],
+                        readme_chars=true_len,
+                        readme_text=md_text,
+                        fetched_at=utcnow(),
+                    )
+                )
+                session.merge(BronzeFetchLog(cache_key=ckey, source="github", endpoint="/repos/{owner}/{repo}/readme", http_status=200, item_count=1, etag=etag))
+                rm_ok += 1
+            elif exc is None and isinstance(payload, str):
+                true_len = len(payload)
+                md_text = payload[:MAX_README_CHARS] + "\n\n<!-- truncated by agent-resources-db -->" if true_len > MAX_README_CHARS else payload
                 session.merge(
                     SilverRepoReadme(
                         repo_id=repo_id,
@@ -529,4 +576,7 @@ def run_backfill_and_readmes(
                 rm_skip += 1
         session.commit()
 
-    logger.success(f"Backfill: +{ok_n} repos ({skip_n} 404s) | READMEs: +{rm_ok} cached ({rm_skip} missing)")
+    logger.success(
+        f"Backfill: +{ok_n} repos ({not_mod_n} 304s, {skip_n} 404s) | "
+        f"READMEs: +{rm_ok} cached ({rm_not_mod} 304s, {rm_skip} missing)"
+    )

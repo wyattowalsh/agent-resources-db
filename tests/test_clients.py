@@ -317,4 +317,64 @@ def test_publish_kaggle_dataset_staging_and_auth(tmp_path: Path, monkeypatch: py
     monkeypatch.setattr(clients_mod, "get_secret", _classic_secret)
     res_classic = clients_mod.publish_kaggle_dataset("owner/ds", work_dir=tmp_path)
     assert res_classic["published"] is True
+    assert (tmp_path / "publish_receipt.json").exists()
+
+    # 5. Transient upload failure retries and succeeds on attempt 2
+    monkeypatch.setattr(clients_mod.time, "sleep", lambda _s: None)
+    calls = {"n": 0}
+
+    def _flaky_upload(handle: str, local_dir: str, version_notes: str = "") -> None:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise ConnectionError("503 Service Unavailable")
+
+    monkeypatch.setitem(sys.modules, "kagglehub", SimpleNamespace(dataset_upload=_flaky_upload))
+    res_retry = clients_mod.publish_kaggle_dataset("owner/ds", work_dir=tmp_path)
+    assert res_retry["published"] is True and calls["n"] == 2
+
+    # 6. Auth failure (401/403) fails immediately without retrying
+    auth_calls = {"n": 0}
+
+    def _auth_fail(handle: str, local_dir: str, version_notes: str = "") -> None:
+        auth_calls["n"] += 1
+        raise RuntimeError("401 Unauthorized")
+
+    monkeypatch.setitem(sys.modules, "kagglehub", SimpleNamespace(dataset_upload=_auth_fail))
+    with pytest.raises(RuntimeError, match="401"):
+        clients_mod.publish_kaggle_dataset("owner/ds", work_dir=tmp_path)
+    assert auth_calls["n"] == 1
+
+    # 7. Exhausting all transient retries raises after 3 attempts
+    exhaust_calls = {"n": 0}
+
+    def _always_503(handle: str, local_dir: str, version_notes: str = "") -> None:
+        exhaust_calls["n"] += 1
+        raise ConnectionError("503 Service Unavailable")
+
+    monkeypatch.setitem(sys.modules, "kagglehub", SimpleNamespace(dataset_upload=_always_503))
+    with pytest.raises(ConnectionError, match="503"):
+        clients_mod.publish_kaggle_dataset("owner/ds", work_dir=tmp_path)
+    assert exhaust_calls["n"] == 3
+
+    # 8. Pre-existing stale _kaggle_upload_stage is cleaned up + HTTP 403 auth error fails immediately
+    (tmp_path / "_kaggle_upload_stage").mkdir(parents=True, exist_ok=True)
+    req_403 = httpx.Request("POST", f"{HTTPS}api.example.test/upload")
+    err_403 = httpx.HTTPStatusError("403", request=req_403, response=httpx.Response(403, request=req_403))
+    monkeypatch.setitem(
+        sys.modules,
+        "kagglehub",
+        SimpleNamespace(dataset_upload=lambda *a, **kw: (_ for _ in ()).throw(err_403)),
+    )
+    with pytest.raises(httpx.HTTPStatusError):
+        clients_mod.publish_kaggle_dataset("owner/ds", work_dir=tmp_path)
+    assert not (tmp_path / "_kaggle_upload_stage").exists()
+
+    # 9. Missing kagglehub raises ModuleNotFoundError and cleans up staging dir
+    monkeypatch.setitem(sys.modules, "kagglehub", None)
+    with pytest.raises(ModuleNotFoundError):
+        clients_mod.publish_kaggle_dataset("owner/ds", work_dir=tmp_path)
+    assert not (tmp_path / "_kaggle_upload_stage").exists()
+
+
+
 

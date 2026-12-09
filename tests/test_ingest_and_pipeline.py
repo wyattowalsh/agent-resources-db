@@ -239,6 +239,7 @@ def test_full_offline_pipeline_e2e_with_plugins(tmp_path: Path, monkeypatch: pyt
         for fname in (
             "gold_agent_repo_mart.parquet",
             "gold_agent_repo_mart.csv",
+            "gold_registry_listings_mart.parquet",
             "gold_registry_gap_mart.parquet",
             "gold_topic_governance_mart.parquet",
             "silver_repo_readmes.parquet",
@@ -247,9 +248,13 @@ def test_full_offline_pipeline_e2e_with_plugins(tmp_path: Path, monkeypatch: pyt
         ):
             assert (tmp_path / fname).exists(), f"Missing artifact: {fname}"
 
+        listings_mart = pl.read_parquet(tmp_path / "gold_registry_listings_mart.parquet")
+        assert listings_mart.height >= 1
+        assert "repo_stars" in listings_mart.columns
+
         manifest = json.loads((tmp_path / "gold_manifest.json").read_text())
         from agent_resources._version import __version__
-        assert manifest["schema_version"] == "2.2.0"
+        assert manifest["schema_version"] == "3.0.0"
         assert manifest["package_version"] == __version__
         assert manifest["snapshot_days_retained"] == 1
         assert manifest["data_quality"]["passed"] is True
@@ -277,3 +282,63 @@ def test_run_stage_fault_isolation_and_empty_gold(tmp_path: Path, monkeypatch: p
     assert "bad_stage" in errs
     empty_df = build_gold_marts(stage_errors=errs)
     assert empty_df.height == 0
+
+
+def test_pipeline_dq_gated_publish_and_only_sources(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify DQ-gated Kaggle publish blocks on failed DQ, uploads on passed DQ, and honors only_sources."""
+    import agent_resources.pipeline as pipe_mod
+
+    _bind_temp_medallion(tmp_path, monkeypatch)
+    monkeypatch.setattr(pipe_mod, "WORK_DIR", tmp_path)
+    monkeypatch.setattr(pipe_mod, "init_and_upgrade_alembic", lambda: None)
+    monkeypatch.setattr(pipe_mod, "run_backfill_and_readmes", lambda **kw: None)
+
+    # 1. DQ gate failed -> blocks publish & writes publish_receipt.json
+    def _fake_gold_fail(**_kw: object) -> pl.DataFrame:
+        (tmp_path / "gold_manifest.json").write_text(
+            json.dumps({"data_quality": {"passed": False}}), encoding="utf-8"
+        )
+        return pl.DataFrame({"id": [1]})
+
+    pub_calls: list[dict] = []
+    monkeypatch.setattr(pipe_mod, "build_gold_marts", _fake_gold_fail)
+    monkeypatch.setattr(pipe_mod, "publish_kaggle_dataset", lambda **kw: pub_calls.append(kw) or {"published": True})
+
+    cfg_fail = PipelineConfig(
+        skip_github=True,
+        skip_registries=True,
+        publish_kaggle_dataset=True,
+        publish_only_if_dq_passed=True,
+    )
+    _, errs = run_pipeline(cfg_fail)
+    assert "publish_kaggle_dataset" in errs
+    assert pub_calls == []
+    receipt = json.loads((tmp_path / "publish_receipt.json").read_text())
+    assert receipt["published"] is False and receipt["reason"] == "dq_gate_failed"
+
+    # 2. DQ gate passed -> invokes publish_kaggle_dataset + passes only_sources allowlist
+    def _fake_gold_ok(**_kw: object) -> pl.DataFrame:
+        (tmp_path / "gold_manifest.json").write_text(
+            json.dumps({"data_quality": {"passed": True}}), encoding="utf-8"
+        )
+        return pl.DataFrame({"id": [1, 2]})
+
+    seen_enabled: list[set[str] | None] = []
+    monkeypatch.setattr(pipe_mod, "build_gold_marts", _fake_gold_ok)
+    monkeypatch.setattr(
+        pipe_mod,
+        "run_registered_sources",
+        lambda **kw: seen_enabled.append(kw.get("enabled_names")) or {},
+    )
+    cfg_ok = PipelineConfig(
+        skip_github=True,
+        skip_registries=False,
+        only_sources=["official_mcp"],
+        publish_kaggle_dataset=True,
+        publish_only_if_dq_passed=True,
+    )
+    _, errs_ok = run_pipeline(cfg_ok)
+    assert errs_ok == {}
+    assert len(pub_calls) == 1
+    assert all(e == {"official_mcp"} for e in seen_enabled)
+

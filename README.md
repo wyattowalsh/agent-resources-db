@@ -1,16 +1,21 @@
 # agent-resources-db
 
-Automated, extensible **Medallion Lakehouse** pipeline (Bronze → Silver → Gold) that discovers, prunes, merges, classifies, and publishes a continuously updated SQLite + Parquet catalog of **AI Agent GitHub repositories, MCP servers, skills, and plugins** as a **first-class Kaggle Notebook linked to GitHub** with a **scheduled Kaggle Dataset**.
+Automated, extensible **Medallion Lakehouse** pipeline (Bronze → Silver → Gold) that discovers, prunes, merges, classifies, and publishes a continuously updated SQLite + Parquet catalog of **AI Agent GitHub repositories, MCP servers, skills, and plugins** as a **first-class Kaggle Notebook linked to GitHub** with an **auto-published daily Kaggle Dataset**.
 
-## Architecture (`v0.2.0`)
+## Architecture (`v0.3.0`)
 
-- **Thin 4-cell Kaggle Notebook (`kaggle/agent-resources-pipeline.ipynb`):** Installs the `uv`-managed `agent-resources-db` package directly from GitHub, seeds the incremental SQLite DB from `/kaggle/input/` (or `kagglehub`), runs `run_pipeline(PipelineConfig(...))`, and prepares all connected Kaggle Dataset artifacts (`agent_resources_medallion.db`, `gold_agent_repo_mart.parquet/.csv`, `gold_registry_gap_mart.parquet`, `gold_topic_governance_mart.parquet`, `silver_repo_readmes.parquet`, `gold_manifest.json`, `dataset-metadata.json`).
-- **Fully Annotated Data Models + Contracts:** 100% of fields on all Pydantic v2 (`PipelineConfig`, `DataQualityReport`, `SourceSpec`, `MetricSpec`, `TaxonomyRule`) and SQLModel Medallion tables carry succinct descriptions, backed by deterministic Alembic migrations (`0001_medallion`) and **Pandera Polars** (`GoldAgentRepoMartSchema`, `SilverTopicSchema`) pre-export gates.
-- **High-Performance HTTP/2 + Adaptive Backoffs:** `httpx[http2]` (`http2=True`) paired with an **AIMD `AdaptiveRateController`** (Additive Increase / Multiplicative Decrease concurrency + dynamic spacing + jitter) for concurrent GitHub gap backfill, README caching, and `skills.sh/api/search` sweeps.
+- **Thin 4-cell Kaggle Notebook (`kaggle/agent-resources-pipeline.ipynb`):** Installs the `uv`-managed `agent-resources-db` package directly from GitHub, seeds the incremental SQLite DB from `/kaggle/input/` (or `kagglehub`) with `PRAGMA quick_check` + `0o644` permissions, runs `run_pipeline(PipelineConfig(...))`, validates all exports with Pandera, and automatically publishes a new version of `wyattowalsh/agent-resources-db` via `kagglehub.dataset_upload()` (DQ-gated via `publish_only_if_dq_passed=True`, logging a standalone `publish_receipt.json`).
+- **Exported Kaggle Dataset Artifacts:**
+  - `agent_resources_medallion.db` — sealed (`DELETE` journal mode, `VACUUM`ed) SQLite database with 11 Medallion tables and **9 analytical SQL views** (`v_top_agent_repos`, `v_trending_repos`, `v_category_summary`, `v_source_coverage`, `v_glama_attribution`, `v_repos_with_readmes`, `v_pipeline_health`, `v_daily_ecosystem_trend`, `v_repo_momentum`).
+  - `gold_agent_repo_mart.parquet` & `.csv` — 1 row per active non-fork AI-agent repo with Bayesian-damped star velocity, winsorized 7-factor `ecosystem_score`, and nullable trailing 7-day momentum (`momentum_window_days`, `stars_delta_7d`, `downloads_delta_7d`, `rank_delta_7d`, `is_new_7d`).
+  - `gold_registry_listings_mart.parquet` — listing-level monorepo-aware mart across all external MCP/skill/plugin directories joined with parent repo metrics.
+  - `gold_daily_repo_snapshots.parquet` & `gold_daily_ecosystem_snapshots.parquet` — idempotent UTC daily time-series snapshots for longitudinal growth and rank tracking.
+  - `gold_registry_gap_mart.parquet`, `gold_topic_governance_mart.parquet`, `silver_repo_readmes.parquet`, `gold_manifest.json`, and `dataset-metadata.json`.
+- **High-Performance HTTP/2 + `ETag`/`304` Caching + AIMD Backoffs:** `httpx[http2]` paired with a live `asyncio.Condition` **AIMD `AdaptiveRateController`** and conditional `If-None-Match` (`304 Not Modified`) caching on GitHub Core backfills and READMEs (0 Core quota burned on unchanged resources).
 - **Tiered Fetching (Fast → Stealth):**
-  1. **Tier 1 (`httpx[http2]`):** Public JSON REST APIs (`skills.sh/api/search`, `api.pulsemcp.com/v0beta/servers`, `registry.modelcontextprotocol.io/v0.1/servers`, `glama.ai/api/mcp/v1/servers`, GitHub REST/Raw APIs).
+  1. **Tier 1 (`httpx[http2]`):** Official MCP Registry (`/v0.1/servers`), Glama.ai (`/v1/servers`), PulseMCP (`/v0.1/servers`, optional `PULSEMCP_API_KEY`), `skills.sh/api/search`, and GitHub REST/Raw APIs.
   2. **Tier 2 (`curl_cffi`):** Browser TLS/HTTP2 impersonation (`impersonate="chrome"`) for `mcp.so` sitemap/HTML.
-  3. **Tier 3 (Optional `crawlee[playwright]` + `camoufox`):** Anti-detect Firefox fallback (`ENABLE_CAMOUFOX_FALLBACK=1`) for JS/Cloudflare-gated pages.
+  3. **Tier 3 (Optional `crawlee[playwright]` + `camoufox`):** Anti-detect Firefox fallback (`ENABLE_CAMOUFOX_FALLBACK=1`).
 
 ## Extending with New Data Sources, Metrics, or Taxonomy Rules
 
@@ -23,13 +28,13 @@ from agent_resources import MetricSpec, SourceSpec, register_metric, register_so
 
 @register_source(
     SourceSpec(
-        name="smithery",
-        label="Smithery MCP Directory",
+        name="my_directory",
+        label="Custom MCP Directory",
         group="custom",
-        description="Ingests MCP server listings from Smithery into SilverRegistryListing.",
+        description="Ingests MCP server listings into SilverRegistryListing.",
     )
 )
-def ingest_smithery(*, ttl_hours: float = 24.0, force_refetch: bool = False) -> None:
+def ingest_my_directory(*, ttl_hours: float = 24.0, force_refetch: bool = False) -> None:
     ...  # upsert into BronzeSourcePayload & SilverRegistryListing
 
 @register_metric(
@@ -44,27 +49,22 @@ def metric_issue_health(df: pl.DataFrame, ctx: dict[str, np.ndarray]) -> np.ndar
     return np.clip(1.0 - df["open_issues"].to_numpy() / np.maximum(ctx["stars"], 1.0), 0.0, 1.0)
 ```
 
-## Only 2 Secrets Required
+## Secrets Configuration (Kaggle Add-ons → Secrets)
 
-Most sources are **100% credential-free** (`Official MCP Registry`, `PulseMCP /v0beta`, `skills.sh /api/search`, `mcp.so`, plus public GitHub catalogs). Only 2 secrets are needed in **Kaggle Notebook → Add-ons → Secrets**:
-- `GITHUB_TOKEN` (public read-only PAT — lifts GitHub Search from 10 to 30 req/min & Core from 60 to 5,000 req/hr)
-- `GLAMA_API_KEY` (from `glama.ai`)
+- **Required:** `GITHUB_TOKEN` (public read-only PAT: 30 req/min Search, 5,000 req/hr Core) and `GLAMA_API_KEY` (from `glama.ai`).
+- **Auto-Publish Kaggle Dataset:** `KAGGLE_API_TOKEN` (or `KAGGLE_USERNAME` + `KAGGLE_KEY`).
+- **Optional:** `PULSEMCP_API_KEY` (and optional `PULSEMCP_TENANT_ID`) for PulseMCP v0.1 Sub-Registry API; cleanly skipped if unset.
 
-## Local Development (`uv` + `ty` + `ruff` + `pytest` + `hypothesis`)
+## CLI & Local Development (`uv` + `ty` + `ruff` + `pytest` + CI)
 
 ```bash
 uv sync --python 3.12 --group dev
 uv run ruff check src/ tests/ scripts/
 uv run ty check src/
-uv run pytest -v   # enforces >= 90% coverage gate via pytest-cov
+uv run pytest -q                          # enforces >= 90% branch+line coverage
+uv run agent-resources --list-plugins
+uv run agent-resources --dry-run --only-sources official_mcp,skills_sh
 ```
-
-## First-Class Kaggle Setup (Linked to GitHub)
-
-1. Open [kaggle.com/code](https://www.kaggle.com/code) → **New Notebook** → **File → Import Notebook → GitHub** → `wyattowalsh/agent-resources-db` → `kaggle/agent-resources-pipeline.ipynb`.
-2. Click **File → Link to GitHub**, turn **Internet** on, and enable `GITHUB_TOKEN` + `GLAMA_API_KEY` under **Add-ons → Secrets**.
-3. Click **Save & Run All (Commit)**, then create the Kaggle Dataset (`agent-resources-db`) from the **Output** tab and attach it back as an **Input** for incremental SQLite DB resumption.
-4. Set Kaggle's native **Schedule** to **Daily** (TTL cache refreshes registries every 24h, GitHub topics every 7d, and 404/README caches every 30d).
 
 ## Attribution & Licensing
 

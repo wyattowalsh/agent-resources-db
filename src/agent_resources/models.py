@@ -75,7 +75,9 @@ class PipelineConfig(BaseModel):
     refresh_stale_top_n: int = PydanticField(default=100, ge=0, description="Max existing top-starred repos older than stale_repo_ttl_hours to refresh via Core API")
     stale_repo_ttl_hours: float = PydanticField(default=168.0, ge=0.0, description="Age threshold in hours before refreshing existing top-starred repository metadata")
     readme_top_n: int = PydanticField(default=150, ge=0, description="Max top Gold repositories to fetch and cache README markdown")
+    only_sources: list[str] | None = PydanticField(default=None, description="Optional allowlist of registered source plugin names to execute (None runs all)")
     publish_kaggle_dataset: bool = PydanticField(default=False, description="Upload staged SQLite/Parquet/CSV artifacts as a new Kaggle Dataset version via kagglehub")
+    publish_only_if_dq_passed: bool = PydanticField(default=True, description="Block Kaggle Dataset upload if any hard Data Quality or Pandera gate fails")
     kaggle_dataset_slug: str = PydanticField(default=KAGGLE_DATASET_SLUG, description="Target Kaggle Dataset slug (<owner>/<dataset>) when publish_kaggle_dataset is enabled")
 
 
@@ -92,6 +94,18 @@ class DataQualityReport(BaseModel):
     pandera_gold_valid: bool = PydanticField(description="True if GoldAgentRepoMartSchema Pandera Polars validation passed")
     pandera_error: str = PydanticField(default="", description="Detailed Pandera schema error message when pandera_gold_valid is False")
     source_coverage: dict[str, int] = PydanticField(description="Count of Gold repositories matched per external directory source")
+
+
+class PublishReceipt(BaseModel):
+    """Structured receipt persisted to publish_receipt.json after Kaggle Dataset publish step."""
+
+    published: bool = PydanticField(description="True only when kagglehub.dataset_upload succeeded")
+    dataset_slug: str = PydanticField(description="Target Kaggle Dataset slug (<owner>/<dataset>)")
+    reason: str = PydanticField(default="", description="Skip or failure reason when published is False")
+    version_notes: str = PydanticField(default="", description="Version notes submitted with the Kaggle Dataset upload")
+    files_uploaded: list[str] = PydanticField(default_factory=list, description="Sorted list of artifact filenames staged and uploaded")
+    dataset_url: str = PydanticField(default="", description="Public Kaggle Dataset URL")
+    published_at: str = PydanticField(default_factory=lambda: utcnow().isoformat(), description="UTC ISO-8601 timestamp when receipt was recorded")
 
 
 # ==============================================================================
@@ -278,6 +292,11 @@ class GoldAgentRepoMart(SQLModel, table=True):
     sources_json: str = Field(default="[]", description="JSON array of external directory slugs where this repository appears")
     glama_urls_json: str = Field(default="[]", description="JSON array of canonical Glama listing URLs for API license attribution")
     ecosystem_score: float = Field(default=0.0, index=True, description="Composite ranking score in [0, 1] computed from registered Gold metrics")
+    momentum_window_days: int = Field(default=0, description="Observed trailing snapshot window in days (0 on Day 1, up to 7)")
+    stars_delta_7d: int | None = Field(default=None, description="Trailing up-to-7d GitHub star delta (None on Day 1 when no prior snapshot exists)")
+    downloads_delta_7d: int | None = Field(default=None, description="Trailing up-to-7d registry download delta (None on Day 1)")
+    rank_delta_7d: int | None = Field(default=None, description="Trailing up-to-7d overall rank improvement (positive = moved up; None on Day 1)")
+    is_new_7d: bool = Field(default=False, description="True if repository first appeared in daily snapshots within the trailing 7 days")
     custom_metrics_json: str = Field(default="{}", description="JSON object storing extra custom plugin metric output_column values")
     discovery_source: str = Field(default="", description="Origin: github_topic or registry_backfill")
     built_at: datetime = Field(default_factory=utcnow, description="UTC timestamp when this Gold mart snapshot was materialized")
@@ -392,7 +411,12 @@ def _ensure_missing_columns() -> int:
                 if col.name in existing_cols:
                     continue
                 col_type = col.type.compile(dialect=dialect)
-                default_sql = "''" if "CHAR" in col_type.upper() or "TEXT" in col_type.upper() else "0"
+                if col.nullable:
+                    default_sql = "NULL"
+                elif "CHAR" in col_type.upper() or "TEXT" in col_type.upper():
+                    default_sql = "''"
+                else:
+                    default_sql = "0"
                 conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col.name} {col_type} DEFAULT {default_sql};"))
                 logger.info(f"Reconciled schema evolution: ALTER TABLE {table_name} ADD COLUMN {col.name} {col_type}")
                 added += 1
@@ -457,14 +481,18 @@ def create_analytical_views() -> None:
             FROM gold_daily_ecosystem_snapshot
             ORDER BY snapshot_date DESC""",
         "v_repo_momentum": """
-            WITH bounds AS (
-                SELECT repo_id,
-                       MAX(snapshot_date) AS latest_date,
-                       MIN(snapshot_date) AS baseline_date,
+            WITH latest_snap AS (
+                SELECT MAX(snapshot_date) AS max_date FROM gold_daily_repo_snapshot
+            ), bounds AS (
+                SELECT s.repo_id,
+                       MAX(s.snapshot_date) AS latest_date,
+                       MIN(s.snapshot_date) AS baseline_date,
                        COUNT(*) AS days_observed
-                FROM gold_daily_repo_snapshot
-                WHERE snapshot_date >= date((SELECT MAX(snapshot_date) FROM gold_daily_repo_snapshot), '-7 days')
-                GROUP BY repo_id
+                FROM gold_daily_repo_snapshot s
+                INNER JOIN gold_agent_repo_mart g ON g.repo_id = s.repo_id
+                WHERE s.snapshot_date >= date((SELECT max_date FROM latest_snap), '-7 days')
+                GROUP BY s.repo_id
+                HAVING MAX(s.snapshot_date) = (SELECT max_date FROM latest_snap)
             )
             SELECT cur.full_name, cur.primary_category,
                    b.baseline_date, b.latest_date, b.days_observed,
