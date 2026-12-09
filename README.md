@@ -31,7 +31,7 @@ print(
 )
 ```
 
-Or query the sealed SQLite database directly with **13 built-in analytical views** (including `v_hidden_gems`, `v_rising_stars`, `v_category_champions`, `v_mcp_powerhouses`, and `v_repo_momentum`), or open the ready-to-run **[Kaggle Deep Analytics Notebook](kaggle/agent-resources-analytics.ipynb)** (10 interactive Polars + SQLite + Plotly modules):
+Or query the sealed SQLite database directly with **13 built-in analytical views** (including `v_hidden_gems`, `v_rising_stars`, `v_category_champions`, `v_mcp_powerhouses`, and `v_repo_momentum`), or open the ready-to-run **[Kaggle Deep Analytics Notebook](kaggle/agent-resources-analytics.ipynb)** (14 modules combining Plotly, Seaborn, Matplotlib, SciPy, scikit-learn, NetworkX, Polars, SQLite, and zero-cost OSS semantic & omni-modal embeddings):
 
 ```sql
 -- High-velocity, licensed, registry-validated hidden gems (50–5,000 stars)
