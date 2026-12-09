@@ -41,6 +41,22 @@ _LOGICAL_RELATIONS: tuple[dict[str, Any], ...] = (
 
 LIAM_ERD_URL = f"https://liambx.com/erd/p/github.com/{KAGGLE_DATASET_SLUG}/blob/main/docs/schema/schema.json"
 
+_VIEW_DESCRIPTIONS: dict[str, str] = {
+    "v_top_agent_repos": "Top active non-fork AI agent repositories ranked by 7-factor composite ecosystem_score.",
+    "v_trending_repos": "Active (90d) repositories with >=50 stars ranked by Bayesian-damped star velocity.",
+    "v_category_summary": "Per-category repository counts, official listings, active 90d counts, and star/download totals.",
+    "v_source_coverage": "External directory listing volume, unique GitHub repos, official counts, and downloads by source.",
+    "v_glama_attribution": "Glama-matched Gold repositories with canonical glama_urls preserved for API attribution.",
+    "v_repos_with_readmes": "Gold repositories joined with cached README markdown text for RAG and LLM indexing.",
+    "v_pipeline_health": "Last 30 pipeline execution telemetry records (duration, status, DQ pass/fail, counts).",
+    "v_daily_ecosystem_trend": "Daily macro ecosystem rollups ordered by UTC snapshot_date descending.",
+    "v_repo_momentum": "Trailing up-to-7-day star, download, rank, and ecosystem_score deltas per repository.",
+    "v_hidden_gems": "Active licensed mid-size repos (50-5,000 stars) ranked by composite gem_score (velocity, fork ratio, validation).",
+    "v_rising_stars": "Breakout active newcomers created within the last 180 days (>=50 stars) ranked by star velocity.",
+    "v_category_champions": "Top 3 repositories per primary_category ranked by ecosystem_score via window function.",
+    "v_mcp_powerhouses": "Production MCP servers ranked by introspected tool count, remote endpoints, registry breadth, and stars.",
+}
+
 
 def _base_type(col_type: str) -> str:
     low = (col_type or "text").strip().lower()
@@ -355,7 +371,7 @@ def introspect_sqlite_for_tbls(db_path: Path | None = None, *, include_internal:
                 {
                     "name": str(vname),
                     "type": "VIEW",
-                    "comment": "Analytical Gold/Silver SQL view",
+                    "comment": _VIEW_DESCRIPTIONS.get(str(vname), "Analytical Gold/Silver SQL view"),
                     "columns": v_cols,
                     "indexes": [],
                     "constraints": [],
@@ -627,7 +643,8 @@ def render_chartdb_erd_html(db_path: Path | None = None) -> str:
         if r.get("virtual")
     )
     view_pills = "".join(
-        '<span style="display:inline-block;background:#eff6ff;border:1px solid #bfdbfe;color:#1d4ed8;'
+        f'<span title="{html.escape(_VIEW_DESCRIPTIONS.get(str(v["view_name"]), "Analytical SQL view"))}" '
+        'style="display:inline-block;background:#eff6ff;border:1px solid #bfdbfe;color:#1d4ed8;'
         'padding:3px 8px;border-radius:6px;font-size:11px;font-family:ui-monospace,monospace;">'
         f"{html.escape(str(v['view_name']))}</span>"
         for v in schema.get("views", [])

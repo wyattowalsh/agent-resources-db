@@ -1715,7 +1715,7 @@
     {
       "name": "v_category_champions",
       "type": "VIEW",
-      "comment": "Analytical Gold/Silver SQL view",
+      "comment": "Top 3 repositories per primary_category ranked by ecosystem_score via window function.",
       "columns": [
         {
           "name": "primary_category",
@@ -1796,7 +1796,7 @@
     {
       "name": "v_category_summary",
       "type": "VIEW",
-      "comment": "Analytical Gold/Silver SQL view",
+      "comment": "Per-category repository counts, official listings, active 90d counts, and star/download totals.",
       "columns": [
         {
           "name": "primary_category",
@@ -1856,7 +1856,7 @@
     {
       "name": "v_daily_ecosystem_trend",
       "type": "VIEW",
-      "comment": "Analytical Gold/Silver SQL view",
+      "comment": "Daily macro ecosystem rollups ordered by UTC snapshot_date descending.",
       "columns": [
         {
           "name": "snapshot_date",
@@ -1944,7 +1944,7 @@
     {
       "name": "v_glama_attribution",
       "type": "VIEW",
-      "comment": "Analytical Gold/Silver SQL view",
+      "comment": "Glama-matched Gold repositories with canonical glama_urls preserved for API attribution.",
       "columns": [
         {
           "name": "full_name",
@@ -1983,7 +1983,7 @@
     {
       "name": "v_hidden_gems",
       "type": "VIEW",
-      "comment": "Analytical Gold/Silver SQL view",
+      "comment": "Active licensed mid-size repos (50-5,000 stars) ranked by composite gem_score (velocity, fork ratio, validation).",
       "columns": [
         {
           "name": "full_name",
@@ -2085,7 +2085,7 @@
     {
       "name": "v_mcp_powerhouses",
       "type": "VIEW",
-      "comment": "Analytical Gold/Silver SQL view",
+      "comment": "Production MCP servers ranked by introspected tool count, remote endpoints, registry breadth, and stars.",
       "columns": [
         {
           "name": "full_name",
@@ -2173,7 +2173,7 @@
     {
       "name": "v_pipeline_health",
       "type": "VIEW",
-      "comment": "Analytical Gold/Silver SQL view",
+      "comment": "Last 30 pipeline execution telemetry records (duration, status, DQ pass/fail, counts).",
       "columns": [
         {
           "name": "run_id",
@@ -2254,7 +2254,7 @@
     {
       "name": "v_repo_momentum",
       "type": "VIEW",
-      "comment": "Analytical Gold/Silver SQL view",
+      "comment": "Trailing up-to-7-day star, download, rank, and ecosystem_score deltas per repository.",
       "columns": [
         {
           "name": "full_name",
@@ -2349,7 +2349,7 @@
     {
       "name": "v_repos_with_readmes",
       "type": "VIEW",
-      "comment": "Analytical Gold/Silver SQL view",
+      "comment": "Gold repositories joined with cached README markdown text for RAG and LLM indexing.",
       "columns": [
         {
           "name": "repo_id",
@@ -2409,7 +2409,7 @@
     {
       "name": "v_rising_stars",
       "type": "VIEW",
-      "comment": "Analytical Gold/Silver SQL view",
+      "comment": "Breakout active newcomers created within the last 180 days (>=50 stars) ranked by star velocity.",
       "columns": [
         {
           "name": "full_name",
@@ -2504,7 +2504,7 @@
     {
       "name": "v_source_coverage",
       "type": "VIEW",
-      "comment": "Analytical Gold/Silver SQL view",
+      "comment": "External directory listing volume, unique GitHub repos, official counts, and downloads by source.",
       "columns": [
         {
           "name": "source",
@@ -2557,7 +2557,7 @@
     {
       "name": "v_top_agent_repos",
       "type": "VIEW",
-      "comment": "Analytical Gold/Silver SQL view",
+      "comment": "Top active non-fork AI agent repositories ranked by 7-factor composite ecosystem_score.",
       "columns": [
         {
           "name": "full_name",
@@ -2694,7 +2694,7 @@
     {
       "name": "v_trending_repos",
       "type": "VIEW",
-      "comment": "Analytical Gold/Silver SQL view",
+      "comment": "Active (90d) repositories with >=50 stars ranked by Bayesian-damped star velocity.",
       "columns": [
         {
           "name": "full_name",

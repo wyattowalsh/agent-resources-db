@@ -314,3 +314,30 @@ def test_monorepo_sums_within_source_and_maxes_across_sources(
     assert row["total_tools"] == 25
     assert row["total_downloads"] == 3000
 
+
+def test_analytics_notebook_and_view_descriptions_are_complete(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Analytics notebook validates under nbformat v4 and all 13 SQL views carry rich tbls descriptions."""
+    import ast
+
+    import nbformat
+
+    from agent_resources.chartdb import introspect_sqlite_for_tbls
+
+    db_path = _bind_temp_medallion(tmp_path, monkeypatch)
+    init_and_upgrade_alembic()
+    tbls = introspect_sqlite_for_tbls(db_path=db_path)
+    views = [t for t in tbls["tables"] if t["type"] == "VIEW"]
+    assert len(views) == 13
+    for v in views:
+        assert v["comment"] and v["comment"] != "Analytical Gold/Silver SQL view"
+
+    nb_path = Path(__file__).resolve().parent.parent / "kaggle" / "agent-resources-analytics.ipynb"
+    nb = nbformat.read(nb_path, as_version=4)
+    nbformat.validate(nb)
+    assert len(nb.cells) >= 10
+    for cell in nb.cells:
+        if cell.cell_type == "code":
+            py_src = "\n".join("" if ln.lstrip().startswith(("!", "%")) else ln for ln in cell.source.splitlines())
+            ast.parse(py_src)
+
+

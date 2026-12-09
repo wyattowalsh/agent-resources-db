@@ -26,10 +26,11 @@ jobs:
         run: uv run ty check src/
       - name: Test & coverage gate (>=90%)
         run: uv run pytest -q
-      - name: Validate Kaggle notebook & schema docs drift (nbformat v4 + DBML/ChartDB/tbls)
+      - name: Validate Kaggle notebooks & schema docs drift (nbformat v4 + DBML/ChartDB/tbls)
         run: |
           uv run python scripts/build_kaggle_nb.py
+          uv run python scripts/build_analytics_nb.py
           uv run python scripts/export_schema_docs.py
-          git diff --exit-code kaggle/agent-resources-pipeline.ipynb docs/schema/
-          uv run python -c "import nbformat; nb = nbformat.read('kaggle/agent-resources-pipeline.ipynb', as_version=4); nbformat.validate(nb); print('nbformat v4 VALID:', len(nb.cells), 'cells')"
+          git diff --exit-code kaggle/agent-resources-pipeline.ipynb kaggle/agent-resources-analytics.ipynb docs/schema/
+          uv run python -c "import nbformat; [nbformat.validate(nbformat.read(p, as_version=4)) for p in ('kaggle/agent-resources-pipeline.ipynb', 'kaggle/agent-resources-analytics.ipynb')]; print('Both notebooks nbformat v4 VALID')"
 

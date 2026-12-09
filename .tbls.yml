@@ -71,3 +71,11 @@ viewpoints:
       - gold_daily_repo_snapshot
       - gold_daily_ecosystem_snapshot
       - silver_repo
+  - name: Discovery Views
+    desc: Curated analytical SQL views surfacing hidden gems, rising newcomers, category champions, and MCP powerhouses
+    tables:
+      - v_hidden_gems
+      - v_rising_stars
+      - v_category_champions
+      - v_mcp_powerhouses
+      - gold_agent_repo_mart

@@ -55,7 +55,7 @@
     <text x="692" y="172" font-size="13" fill="#cbd5e1">• Multi-label agent taxonomy</text>
     <text x="692" y="196" font-size="13" fill="#cbd5e1">• Daily UTC repo/eco snapshots</text>
     <text x="692" y="220" font-size="13" fill="#cbd5e1">• Pandera + FK + Glama DQ gates</text>
-    <text x="692" y="256" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#6ee7b7">3 gold_* tables · 9 SQL views</text>
+    <text x="692" y="256" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" fill="#6ee7b7">3 gold_* tables · 13 SQL views</text>
   </g>
 
   <line x1="948" y1="173" x2="980" y2="173" stroke="#64748b" stroke-width="2" marker-end="url(#arrow)"/>

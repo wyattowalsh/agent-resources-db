@@ -70,7 +70,7 @@
     <rect x="348" y="256" width="272" height="96" rx="14" fill="#0f172a" fill-opacity="0.78" stroke="#1e293b" stroke-width="1.5"/>
     <rect x="348" y="256" width="272" height="3" rx="1.5" fill="#38bdf8"/>
     <text x="368" y="286" font-size="12" font-weight="700" letter-spacing="0.8" fill="#7dd3fc">MEDALLION SCHEMA</text>
-    <text x="368" y="320" font-size="28" font-weight="800" fill="#ffffff">11 Tables · 9 Views</text>
+    <text x="368" y="320" font-size="28" font-weight="800" fill="#ffffff">11 Tables · 13 Views</text>
     <text x="368" y="340" font-size="12" fill="#94a3b8">Bronze / Silver / Gold + 7d momentum SQL views</text>
 
     <!-- Card 3 -->
