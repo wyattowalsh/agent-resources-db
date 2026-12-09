@@ -8,7 +8,7 @@ from pathlib import Path
 
 import polars as pl
 import pytest
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 import agent_resources.clients as clients_mod
 import agent_resources.github_ingest as gh_mod
@@ -350,5 +350,170 @@ def test_analytics_notebook_and_view_descriptions_are_complete(tmp_path: Path, m
         # Guard against Parquet column mismatch regressions (gold_agent_repo_mart.parquet uses 'id' & 'sources')
         assert 'embed_df.select(["repo_id"' not in full_src
         assert "registry_sources" not in full_src
+
+
+def test_official_mcp_monorepo_tree_preserves_mcp_server_listing_type(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """modelcontextprotocol/servers src/*/README.md entries must ingest as mcp_server, not plugin."""
+    _bind_temp_medallion(tmp_path, monkeypatch)
+    init_and_upgrade_alembic()
+    monkeypatch.setattr(
+        reg_mod,
+        "gh_get",
+        lambda _path, params=None: {
+            "truncated": False,
+            "tree": [
+                {"path": "src/filesystem/README.md", "sha": "aaa111"},
+                {"path": "src/git/README.md", "sha": "bbb222"},
+                {"path": "skills/demo/SKILL.md", "sha": "ccc333"},
+                {"path": "plugins/demo/plugin.json", "sha": "ddd444"},
+            ],
+        },
+    )
+    with Session(models_mod.engine) as session:
+        added = reg_mod._ingest_github_catalog(
+            session,
+            "official_mcp",
+            "modelcontextprotocol/servers",
+            [],
+            "mcp_server",
+            True,
+            False,
+            24.0,
+            True,
+        )
+        assert added == 4
+        rows = {
+            r.external_id: r.listing_type
+            for r in session.exec(
+                select(SilverRegistryListing).where(SilverRegistryListing.source == "official_mcp")
+            ).all()
+        }
+    assert rows["modelcontextprotocol/servers:src/filesystem"] == "mcp_server"
+    assert rows["modelcontextprotocol/servers:src/git"] == "mcp_server"
+    assert rows["modelcontextprotocol/servers:skills/demo"] == "skill"
+    assert rows["modelcontextprotocol/servers:plugins/demo"] == "plugin"
+
+
+def test_mcpso_distinct_external_ids_for_same_owner_servers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Multiple /server/<repo>/<same_owner> URLs must produce distinct external_ids and repo names."""
+    _bind_temp_medallion(tmp_path, monkeypatch)
+    init_and_upgrade_alembic()
+    scheme = "https://"
+    xml_body = (
+        "<urlset>"
+        f"<url><loc>{scheme}mcp.so/server/filesystem/modelcontextprotocol</loc></url>"
+        f"<url><loc>{scheme}mcp.so/server/git/modelcontextprotocol</loc></url>"
+        f"<url><loc>{scheme}mcp.so/servers/standalone-tool</loc></url>"
+        "</urlset>"
+    )
+    monkeypatch.setattr(reg_mod, "stealth_get_text", lambda _url: xml_body)
+    added = reg_mod.sync_mcpso(mcpso_max_urls=100, force_refetch=True)
+    assert added == 3
+    with Session(models_mod.engine) as session:
+        rows = {
+            r.external_id: r
+            for r in session.exec(
+                select(SilverRegistryListing).where(SilverRegistryListing.source == "mcpso")
+            ).all()
+        }
+    assert len(rows) == 3
+    assert set(rows.keys()) == {
+        "modelcontextprotocol/filesystem",
+        "modelcontextprotocol/git",
+        "standalone-tool",
+    }
+    assert rows["modelcontextprotocol/filesystem"].name == "filesystem"
+    assert rows["modelcontextprotocol/filesystem"].github_full_name_lower == "modelcontextprotocol/filesystem"
+    assert rows["modelcontextprotocol/git"].name == "git"
+    assert rows["standalone-tool"].name == "standalone-tool"
+
+
+def test_backfill_strips_synthetic_etag_and_preserves_fetch_log_etag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Synthetic _etag metadata is stripped before upsert_silver_repo while persisted on BronzeFetchLog."""
+    _bind_temp_medallion(tmp_path, monkeypatch)
+    init_and_upgrade_alembic()
+    with Session(models_mod.engine) as session:
+        session.add(
+            SilverRegistryListing(
+                source="official_mcp",
+                external_id="acme/etag-test",
+                listing_type="mcp_server",
+                name="etag-test",
+                github_full_name_lower="acme/etag-test",
+            )
+        )
+        session.commit()
+
+    monkeypatch.setattr(gh_mod, "get_github_delays", lambda: (0.0, 0.0))
+    seen_payloads: list[dict] = []
+    orig_upsert = gh_mod.upsert_silver_repo
+
+    def _spy_upsert(session, raw, discovery_source="github_topic"):
+        seen_payloads.append(dict(raw))
+        return orig_upsert(session, raw, discovery_source=discovery_source)
+
+    monkeypatch.setattr(gh_mod, "upsert_silver_repo", _spy_upsert)
+
+    async def _fake_map(items, base_url, headers, fn, ctrl, desc=""):
+        if "Backfilling" in desc:
+            return [
+                (
+                    it,
+                    {
+                        "id": 9001,
+                        "full_name": "acme/etag-test",
+                        "description": "Test repo",
+                        "stargazers_count": 42,
+                        "forks_count": 3,
+                        "open_issues_count": 0,
+                        "topics": ["mcp-server"],
+                        "owner": {"login": "acme", "type": "Organization"},
+                        "_etag": 'W/"abc123"',
+                    },
+                    None,
+                )
+                for it in items
+            ]
+        return []
+
+    monkeypatch.setattr(gh_mod, "async_http2_map", _fake_map)
+    gh_mod.run_backfill_and_readmes(backfill_top_n=5, readme_top_n=0, refresh_stale_top_n=0)
+
+    assert len(seen_payloads) == 1
+    assert "_etag" not in seen_payloads[0]
+    with Session(models_mod.engine) as session:
+        repo = session.get(SilverRepo, 9001)
+        assert repo is not None and repo.full_name_lower == "acme/etag-test"
+        log = session.get(BronzeFetchLog, "gh:backfill:acme/etag-test")
+        assert log is not None
+        assert log.etag == 'W/"abc123"'
+
+
+def test_upsert_silver_repo_handles_rename_collision_on_existing_repo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Renaming an existing SilverRepo onto a full_name_lower held by a stale repo must not raise IntegrityError."""
+    _bind_temp_medallion(tmp_path, monkeypatch)
+    init_and_upgrade_alembic()
+    with Session(models_mod.engine) as session:
+        models_mod.upsert_silver_repo(session, {"id": 1001, "full_name": "org/old-name", "stargazers_count": 50})
+        models_mod.upsert_silver_repo(session, {"id": 1002, "full_name": "org/target-name", "stargazers_count": 5})
+        session.commit()
+
+        # Repo 1001 is renamed to org/target-name, colliding with stale repo 1002
+        models_mod.upsert_silver_repo(session, {"id": 1001, "full_name": "org/target-name", "stargazers_count": 99})
+        session.commit()
+
+        r1 = session.get(SilverRepo, 1001)
+        r2 = session.get(SilverRepo, 1002)
+        assert r1 is not None and r1.full_name_lower == "org/target-name"
+        assert r2 is not None and r2.full_name_lower == "org/target-name#stale_1002"
+
 
 

@@ -492,7 +492,8 @@ def run_backfill_and_readmes(
                     session.merge(BronzeFetchLog(cache_key=ckey, source="github", endpoint="/repos/{owner}/{repo}", http_status=304, item_count=0, etag=etag))
                     not_mod_n += 1
                     continue
-                rid = upsert_silver_repo(session, raw, discovery_source="registry_backfill")
+                clean_raw = {k: v for k, v in raw.items() if k != "_etag"} if "_etag" in raw else raw
+                rid = upsert_silver_repo(session, clean_raw, discovery_source="registry_backfill")
                 for raw_tag in raw.get("topics") or []:
                     tag = raw_tag.strip().lower()
                     if tag and tag not in known_topics:

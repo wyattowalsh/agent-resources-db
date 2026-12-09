@@ -680,6 +680,12 @@ def upsert_silver_repo(session: Session, raw: dict, discovery_source: str = "git
             )
         )
     else:
+        collision = session.exec(
+            select(SilverRepo).where(SilverRepo.full_name_lower == full_lower, SilverRepo.id != repo_id)
+        ).first()
+        if collision is not None:
+            collision.full_name_lower = f"{collision.full_name_lower}#stale_{collision.id}"
+            session.flush()
         existing.full_name = full_name
         existing.full_name_lower = full_lower
         existing.description = clean_desc or existing.description

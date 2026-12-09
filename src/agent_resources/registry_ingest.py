@@ -206,10 +206,11 @@ def _ingest_github_catalog(
                 seen_folders.add(folder.lower())
                 ext_id = f"{owner_repo}:{folder}"
                 upsert_bronze(session, source_name, ext_id, f"github_tree:{owner_repo}", {"path": p, "sha": node.get("sha")})
+                resolved_type = "skill" if p.endswith("SKILL.md") else ("plugin" if p.endswith("plugin.json") else listing_type)
                 session.merge(
                     SilverRegistryListing(
                         source=source_name, external_id=ext_id,
-                        listing_type="skill" if p.endswith("SKILL.md") else "plugin",
+                        listing_type=resolved_type,
                         name=slug, title=slug,
                         canonical_url=f"https://github.com/{owner_repo}/tree/main/{folder}",
                         repo_url=f"https://github.com/{owner_repo}",
@@ -605,10 +606,16 @@ def sync_mcpso(*, mcpso_max_urls: int = 2000, ttl_hours: float = 24.0, force_ref
 
                 for surl in server_urls[:mcpso_max_urls]:
                     parts = [p for p in urlparse(surl).path.strip("/").split("/") if p]
-                    slug = parts[-1] if parts else surl
-                    gh_full = f"{parts[2].lower()}/{parts[1].lower()}" if len(parts) >= 3 and parts[0] == "server" else ""
-                    upsert_bronze(session, "mcpso", slug, "https://mcp.so/sitemap.xml", {"url": surl, "slug": slug})
-                    session.merge(SilverRegistryListing(source="mcpso", external_id=slug, listing_type="mcp_server", name=slug, title=slug, canonical_url=surl, repo_url=f"https://github.com/{gh_full}" if gh_full else "", github_full_name_lower=gh_full, updated_at=utcnow()))
+                    if len(parts) >= 3 and parts[0] == "server":
+                        srv_name = parts[1]
+                        gh_full = f"{parts[2].lower()}/{parts[1].lower()}"
+                        ext_id = gh_full
+                    else:
+                        srv_name = parts[-1] if parts else surl
+                        gh_full = ""
+                        ext_id = "/".join(parts[1:]).lower() if len(parts) > 1 else srv_name
+                    upsert_bronze(session, "mcpso", ext_id, "https://mcp.so/sitemap.xml", {"url": surl, "slug": srv_name, "external_id": ext_id})
+                    session.merge(SilverRegistryListing(source="mcpso", external_id=ext_id, listing_type="mcp_server", name=srv_name, title=srv_name, canonical_url=surl, repo_url=f"https://github.com/{gh_full}" if gh_full else "", github_full_name_lower=gh_full, updated_at=utcnow()))
                     added += 1
                 if added > 0:
                     session.merge(BronzeFetchLog(cache_key=mcpso_ckey, source="mcpso", endpoint="/sitemap.xml", item_count=added))
