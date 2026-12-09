@@ -664,13 +664,13 @@ def render_chartdb_erd_html(db_path: Path | None = None) -> str:
         + _copy_btn("cdb", "ChartDB SQLite JSON", "#0f766e")
         + _copy_btn("tbls", "tbls JSON (Liam ERD)", "#4f46e5")
         + _copy_btn("dbml", "DBML 2.0", "#0284c7")
-        + f'<a href="{LIAM_ERD_URL}" target="_blank" '
+        + f'<a href="{LIAM_ERD_URL}" target="_blank" rel="noopener noreferrer" '
         'style="background:#312e81;color:#eef2ff;text-decoration:none;padding:6px 11px;border-radius:8px;'
         'font-size:11.5px;font-weight:700;">Open Live Liam ERD &rarr;</a>'
-        '<a href="https://app.chartdb.io" target="_blank" '
+        '<a href="https://app.chartdb.io" target="_blank" rel="noopener noreferrer" '
         'style="background:#0f172a;color:#f8fafc;text-decoration:none;padding:6px 11px;border-radius:8px;'
         'font-size:11.5px;font-weight:600;">Open ChartDB Editor &rarr;</a>'
-        '<a href="https://dbdiagram.io/d" target="_blank" '
+        '<a href="https://dbdiagram.io/d" target="_blank" rel="noopener noreferrer" '
         'style="background:#f1f5f9;color:#334155;text-decoration:none;padding:6px 11px;border-radius:8px;'
         'font-size:11.5px;font-weight:600;border:1px solid #cbd5e1;">dbdiagram.io &rarr;</a>'
         "</div>"

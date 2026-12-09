@@ -601,4 +601,79 @@ def test_analytics_notebooks_embedded_sql_and_parquet_contracts(
     assert sql_checked >= 7
 
 
+def test_clients_fault_injection_and_corrupt_db_recovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Exercise corrupt SQLite recovery, RFC-7231 Retry-After parsing, WaitStandardRateLimit, and curl_cffi fallback."""
+    import builtins
+    from types import SimpleNamespace
+
+    # 1. Corrupt existing DB_PATH is auto-removed cleanly by seed_kaggle_input_db
+    bad_db = tmp_path / "agent_resources_medallion.db"
+    bad_db.write_bytes(b"not a valid sqlite file")
+    monkeypatch.setattr(clients_mod, "WORK_DIR", tmp_path)
+    monkeypatch.setattr(clients_mod, "ALEMBIC_DIR", tmp_path / "alembic")
+    monkeypatch.setattr(clients_mod, "DB_PATH", bad_db)
+    monkeypatch.setattr(clients_mod, "IS_KAGGLE", False)
+    assert clients_mod.seed_kaggle_input_db() is None
+    assert not bad_db.exists()
+
+    # 2. _parse_reset_delay handles RFC-7231 HTTP-date & rejects malformed strings
+    delay_http_date = clients_mod._parse_reset_delay("Wed, 21 Oct 2026 07:28:00 GMT", min_s=2.0, max_s=300.0)
+    assert delay_http_date is not None and 2.0 <= delay_http_date <= 300.0
+    assert clients_mod._parse_reset_delay("definitely-not-a-date") is None
+
+    # 3. _is_registry_retryable handles curl_cffi module errors and non-retryable errors
+    CurlErr = type("CurlError", (Exception,), {"__module__": "curl_cffi.requests.errors"})
+    assert clients_mod._is_registry_retryable(CurlErr("tls reset")) is True
+    assert clients_mod._is_registry_retryable(ValueError("bad input")) is False
+
+    # 4. WaitStandardRateLimit extracts Retry-After header cleanly
+    waiter = clients_mod.WaitStandardRateLimit()
+    fake_exc = SimpleNamespace(response=SimpleNamespace(headers={"Retry-After": "12"}))
+    fake_state = SimpleNamespace(outcome=SimpleNamespace(exception=lambda: fake_exc), attempt_number=1)
+    assert waiter(fake_state) == 13.0
+
+    # 5. stealth_get_text falls back to httpx when curl_cffi is unavailable
+    real_import = builtins.__import__
+
+    def _no_cffi(name, *args, **kwargs):
+        if name == "curl_cffi" or name.startswith("curl_cffi."):
+            raise ImportError("simulated missing curl_cffi")
+        return real_import(name, *args, **kwargs)
+
+    class _FakeResp:
+        text = "<urlset/>"
+
+        def raise_for_status(self) -> None:
+            return None
+
+    class _FakeClient:
+        def get(self, _url: str) -> _FakeResp:
+            return _FakeResp()
+
+    monkeypatch.setattr(builtins, "__import__", _no_cffi)
+    monkeypatch.setattr(clients_mod, "get_http_client", lambda *_a, **_kw: _FakeClient())
+    assert clients_mod.stealth_get_text("https://mcp.so/sitemap.xml") == "<urlset/>"
+
+
+def test_all_external_links_include_noopener_noreferrer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every target=_blank anchor rendered by display.py and chartdb.py must include rel=noopener noreferrer."""
+    import re
+
+    db_path = _bind_temp_medallion(tmp_path, monkeypatch)
+    init_and_upgrade_alembic()
+    from agent_resources.display import render_hero_html
+
+    hero = render_hero_html()
+    erd = render_chartdb_erd_html(db_path=db_path)
+    for html_doc in (hero, erd):
+        anchors = re.findall(r"<a\b[^>]*target=[\"']_blank[\"'][^>]*>", html_doc)
+        assert anchors
+        for tag in anchors:
+            assert 'rel="noopener noreferrer"' in tag, f"Missing rel=noopener noreferrer on: {tag}"
+
+
 

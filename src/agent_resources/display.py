@@ -278,7 +278,7 @@ def _dq_strip_html(dq: dict[str, Any], receipt: dict[str, Any] | None) -> str:
     if receipt and receipt.get("published") and receipt.get("dataset_slug"):
         slug = html.escape(str(receipt["dataset_slug"]))
         pub_link = (
-            f'<a href="https://www.kaggle.com/datasets/{slug}" target="_blank" '
+            f'<a href="https://www.kaggle.com/datasets/{slug}" target="_blank" rel="noopener noreferrer" '
             f'style="margin-left:auto;background:#0f766e;color:#ffffff;text-decoration:none;'
             f'padding:3px 10px;border-radius:999px;font-size:11px;font-weight:700;">'
             f"Published &rarr; {slug}</a>"
@@ -315,12 +315,12 @@ def render_hero_html(version: str = "0.3.0", schema_version: str = "3.0.0") -> s
         "HTTP/2 ETag caching, 4-stage topic pruning, daily time-series snapshots, and DQ-gated dataset publishing."
         "</p>"
         '<div style="display:flex;flex-wrap:wrap;gap:10px;">'
-        f'<a href="{gh_url}" target="_blank" style="background:#14b8a6;color:#042f2e;text-decoration:none;padding:7px 14px;border-radius:8px;font-size:13px;font-weight:700;">GitHub Repository &rarr;</a>'
-        f'<a href="{kg_url}" target="_blank" style="background:rgba(255,255,255,0.12);color:#f8fafc;border:1px solid rgba(255,255,255,0.28);text-decoration:none;padding:7px 14px;border-radius:8px;font-size:13px;font-weight:600;">Kaggle Dataset &rarr;</a>'
-        f'<a href="{gh_url}/blob/main/kaggle/01-ecosystem-eda-discovery.ipynb" target="_blank" style="background:rgba(244,114,182,0.22);color:#fce7f3;border:1px solid rgba(249,168,212,0.42);text-decoration:none;padding:7px 14px;border-radius:8px;font-size:13px;font-weight:600;">Analytics Suite (3 NBs) &rarr;</a>'
-        f'<a href="{LIAM_ERD_URL}" target="_blank" style="background:rgba(99,102,241,0.25);color:#e0e7ff;border:1px solid rgba(165,180,252,0.45);text-decoration:none;padding:7px 14px;border-radius:8px;font-size:13px;font-weight:600;">Live Liam ERD &rarr;</a>'
-        '<a href="https://github.com/chartdb/chartdb" target="_blank" style="background:rgba(255,255,255,0.10);color:#fde68a;border:1px solid rgba(253,224,71,0.3);text-decoration:none;padding:7px 14px;border-radius:8px;font-size:13px;font-weight:600;">ChartDB Editor &rarr;</a>'
-        '<a href="https://glama.ai/mcp/reference" target="_blank" style="background:rgba(255,255,255,0.08);color:#cbd5e1;border:1px solid rgba(255,255,255,0.2);text-decoration:none;padding:7px 14px;border-radius:8px;font-size:13px;font-weight:500;">Glama API Attribution</a>'
+        f'<a href="{gh_url}" target="_blank" rel="noopener noreferrer" style="background:#14b8a6;color:#042f2e;text-decoration:none;padding:7px 14px;border-radius:8px;font-size:13px;font-weight:700;">GitHub Repository &rarr;</a>'
+        f'<a href="{kg_url}" target="_blank" rel="noopener noreferrer" style="background:rgba(255,255,255,0.12);color:#f8fafc;border:1px solid rgba(255,255,255,0.28);text-decoration:none;padding:7px 14px;border-radius:8px;font-size:13px;font-weight:600;">Kaggle Dataset &rarr;</a>'
+        f'<a href="{gh_url}/blob/main/kaggle/01-ecosystem-eda-discovery.ipynb" target="_blank" rel="noopener noreferrer" style="background:rgba(244,114,182,0.22);color:#fce7f3;border:1px solid rgba(249,168,212,0.42);text-decoration:none;padding:7px 14px;border-radius:8px;font-size:13px;font-weight:600;">Analytics Suite (3 NBs) &rarr;</a>'
+        f'<a href="{LIAM_ERD_URL}" target="_blank" rel="noopener noreferrer" style="background:rgba(99,102,241,0.25);color:#e0e7ff;border:1px solid rgba(165,180,252,0.45);text-decoration:none;padding:7px 14px;border-radius:8px;font-size:13px;font-weight:600;">Live Liam ERD &rarr;</a>'
+        '<a href="https://github.com/chartdb/chartdb" target="_blank" rel="noopener noreferrer" style="background:rgba(255,255,255,0.10);color:#fde68a;border:1px solid rgba(253,224,71,0.3);text-decoration:none;padding:7px 14px;border-radius:8px;font-size:13px;font-weight:600;">ChartDB Editor &rarr;</a>'
+        '<a href="https://glama.ai/mcp/reference" target="_blank" rel="noopener noreferrer" style="background:rgba(255,255,255,0.08);color:#cbd5e1;border:1px solid rgba(255,255,255,0.2);text-decoration:none;padding:7px 14px;border-radius:8px;font-size:13px;font-weight:500;">Glama API Attribution</a>'
         "</div></div>"
         '<div style="display:flex;flex-wrap:wrap;gap:12px;padding:16px 20px;background:#f8fafc;color:#0f172a;">'
         '<div style="flex:1 1 240px;background:#ffffff;border:1px solid #e2e8f0;border-radius:10px;padding:14px 16px;">'
@@ -552,7 +552,7 @@ def render_dashboard_html(
         r for r in mom_rows if int(r[2]) >= 2 or int(r[4]) != 0 or int(r[5]) != 0
     ]
     mom_trs = [
-        f'<tr><td style="{_TD_STYLE}"><a href="https://github.com/{html.escape(str(fn))}" target="_blank" '
+        f'<tr><td style="{_TD_STYLE}"><a href="https://github.com/{html.escape(str(fn))}" target="_blank" rel="noopener noreferrer" '
         f'style="color:#0f766e;font-weight:600;text-decoration:none;">{html.escape(str(fn))}</a></td>'
         f'<td style="{_TD_STYLE}">{_pill(str(cat), "#f0fdfa", "#0f766e")}</td>'
         f'<td style="{_TD_STYLE};text-align:right;">{days}d</td>'
@@ -601,7 +601,7 @@ def render_dashboard_html(
             top_trs.append(
                 f'<tr data-repo="{html.escape(fn.lower())}" data-cat="{html.escape(cat_val)}">'
                 f'<td style="{_TD_STYLE};color:#64748b;font-weight:700;">#{idx}</td>'
-                f'<td style="{_TD_STYLE}"><a href="https://github.com/{html.escape(fn)}" target="_blank" '
+                f'<td style="{_TD_STYLE}"><a href="https://github.com/{html.escape(fn)}" target="_blank" rel="noopener noreferrer" '
                 f'style="color:#0f172a;font-weight:700;text-decoration:none;">{html.escape(fn)}</a> {" ".join(badges)}</td>'
                 f'<td style="{_TD_STYLE}">{_pill(cat_val, "#f0fdfa", "#0f766e")}</td>'
                 f'<td style="{_TD_STYLE};text-align:right;font-weight:600;">{int(row["stars"]):,}</td>'
@@ -661,9 +661,9 @@ def render_dashboard_html(
     footer_html = (
         '<div style="margin-top:14px;padding:10px 14px;background:#f8fafc;border:1px solid #e2e8f0;'
         'border-radius:10px;font-size:11.5px;color:#64748b;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;">'
-        '<span>Data includes <a href="https://glama.ai/mcp/reference" target="_blank" '
+        '<span>Data includes <a href="https://glama.ai/mcp/reference" target="_blank" rel="noopener noreferrer" '
         'style="color:#0f766e;font-weight:600;text-decoration:none;">Glama</a> (canonical <code>glama_url</code> preserved) '
-        '&amp; <a href="https://mcptoplist.com" target="_blank" style="color:#0f766e;font-weight:600;text-decoration:none;">mcptoplist.com</a> (CC BY 4.0, PulseMCP index).</span>'
+        '&amp; <a href="https://mcptoplist.com" target="_blank" rel="noopener noreferrer" style="color:#0f766e;font-weight:600;text-decoration:none;">mcptoplist.com</a> (CC BY 4.0, PulseMCP index).</span>'
         f'<span>agent-resources-db v{html.escape(str(manifest.get("package_version", "")))} &middot; Schema v{html.escape(str(manifest.get("schema_version", "")))}</span></div>'
     )
 

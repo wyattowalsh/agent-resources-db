@@ -330,7 +330,7 @@ official_n = int(gold_df.filter(pl.col("has_official_listing")).height)
 
 cards = [
     ("Gold Repositories", f"{gold_df.height:,}", f"Snapshot {manifest.get('snapshot_date', 'live')}", "#0f766e"),
-    ("Total GitHub Stars", f"{int(stars_arr.sum()):,}", f"Median {int(np.median(stars_arr)):,} ★", "#0284c7"),
+    ("Total GitHub Stars", f"{int(stars_arr.sum()):,}", f"Median {int(np.median(stars_arr)) if n else 0:,} ★", "#0284c7"),
     ("Active (90d)", f"{100 * active_90d / max(gold_df.height, 1):.1f}%", f"{active_90d:,} recently pushed", "#059669"),
     ("Official Listed", f"{official_n:,}", f"{listings_df.height:,} external listings", "#7c3aed"),
     ("Star Gini Index", f"{gini:.3f}", f"Top 1% hold {top1_share:.1f}% · Top 10% hold {top10_share:.1f}%", "#d97706"),
@@ -354,16 +354,20 @@ ax1.set_ylabel("Cumulative % of Total Stars")
 ax1.legend(frameon=True)
 
 pos_stars = np.sort(stars_arr[stars_arr > 0])[::-1]
-ranks = np.arange(1, pos_stars.size + 1, dtype=np.float64)
-lr = stats.linregress(np.log10(ranks), np.log10(pos_stars))
-ax2.scatter(ranks, pos_stars, s=10, alpha=0.35, color="#0284c7", label="Repositories")
-ax2.plot(ranks, 10 ** (lr.intercept + lr.slope * np.log10(ranks)), color="#dc2626", lw=2.2, label=f"Power-law fit (α = {-lr.slope:.2f}, R² = {lr.rvalue**2:.3f})")
-ax2.set_xscale("log")
-ax2.set_yscale("log")
-ax2.set_title("Zipf Rank-Size Distribution (Log-Log)")
-ax2.set_xlabel("Repository Rank (log10)")
-ax2.set_ylabel("GitHub Stars (log10)")
-ax2.legend(frameon=True)
+if pos_stars.size >= 2:
+    ranks = np.arange(1, pos_stars.size + 1, dtype=np.float64)
+    lr = stats.linregress(np.log10(ranks), np.log10(pos_stars))
+    ax2.scatter(ranks, pos_stars, s=10, alpha=0.35, color="#0284c7", label="Repositories")
+    ax2.plot(ranks, 10 ** (lr.intercept + lr.slope * np.log10(ranks)), color="#dc2626", lw=2.2, label=f"Power-law fit (α = {-lr.slope:.2f}, R² = {lr.rvalue**2:.3f})")
+    ax2.set_xscale("log")
+    ax2.set_yscale("log")
+    ax2.set_title("Zipf Rank-Size Distribution (Log-Log)")
+    ax2.set_xlabel("Repository Rank (log10)")
+    ax2.set_ylabel("GitHub Stars (log10)")
+    ax2.legend(frameon=True)
+else:
+    ax2.text(0.5, 0.5, "Insufficient starred repos for Zipf fit", ha="center", va="center", color="#64748b")
+    ax2.axis("off")
 
 plt.tight_layout()
 plt.show()
@@ -456,6 +460,9 @@ if off_days.size >= 5 and com_days.size >= 5:
     leg = ax2.get_legend()
     if leg is not None:
         leg.set_title("Listing Tier")
+else:
+    ax2.text(0.5, 0.5, "Insufficient Official/Community sample size (n>=5 each)", ha="center", va="center", color="#64748b")
+    ax2.axis("off")
 
 plt.tight_layout()
 plt.show()
@@ -531,9 +538,10 @@ render_table(
 render_section("07", "MCP Server Powerhouses & Package Distribution", "Introspected MCP tool depth, remote endpoints & package registries", "#4f46e5")
 
 mcp_df = query_sql("SELECT * FROM v_mcp_powerhouses LIMIT 40")
-if mcp_df.height > 0:
+mcp_plot_df = mcp_df.filter(pl.col("stars") > 0) if mcp_df.height > 0 else mcp_df
+if mcp_plot_df.height > 0:
     fig_mcp = px.scatter(
-        mcp_df.to_pandas(),
+        mcp_plot_df.to_pandas(),
         x="total_tools",
         y="stars",
         size="registry_source_count",
@@ -638,7 +646,8 @@ if len(ml_pd) >= 15:
     for cand_k in k_candidates:
         km_c = KMeans(n_clusters=cand_k, n_init=10, random_state=42)
         lbls = km_c.fit_predict(X_scaled)
-        sil_scores.append(float(silhouette_score(X_scaled, lbls, sample_size=sil_sample_n, random_state=42)))
+        sil_val = float(silhouette_score(X_scaled, lbls, sample_size=sil_sample_n, random_state=42)) if len(set(lbls)) >= 2 else 0.0
+        sil_scores.append(sil_val)
 
     best_idx = int(np.argmax(sil_scores))
     best_k = k_candidates[best_idx]
@@ -874,8 +883,12 @@ if readmes_df.height > 0 and "readme_text" in readmes_df.columns:
 
 desc_corpus = [d for d in gold_df["description"].fill_null("").to_list() if len(d.strip()) > 15]
 if len(desc_corpus) >= 10:
-    vec = TfidfVectorizer(ngram_range=(2, 2), stop_words="english", min_df=3, max_features=40)
-    mat = vec.fit_transform(desc_corpus)
+    try:
+        vec = TfidfVectorizer(ngram_range=(2, 2), stop_words="english", min_df=3, max_features=40)
+        mat = vec.fit_transform(desc_corpus)
+    except ValueError:
+        vec = TfidfVectorizer(ngram_range=(2, 2), stop_words="english", min_df=1, max_features=40)
+        mat = vec.fit_transform(desc_corpus)
     scores = np.asarray(mat.mean(axis=0)).ravel()
     terms = vec.get_feature_names_out()
     top_idx = np.argsort(scores)[::-1][:20]
@@ -1009,7 +1022,7 @@ except Exception:
     except Exception:
         _lsa_vec = TfidfVectorizer(max_features=4000, ngram_range=(1, 2), stop_words="english", sublinear_tf=True)
         _tfidf_mat = _lsa_vec.fit_transform(omni_docs)
-        n_comp = max(2, min(128, _tfidf_mat.shape[0] - 1, _tfidf_mat.shape[1] - 1))
+        n_comp = max(1, min(128, _tfidf_mat.shape[0] - 1, _tfidf_mat.shape[1] - 1))
         _lsa_svd = TruncatedSVD(n_components=n_comp, random_state=42)
         raw_text_vecs = normalize(_lsa_svd.fit_transform(_tfidf_mat)).astype(np.float32)
 
@@ -1082,7 +1095,7 @@ if sample_n >= 10:
         fig_sep, ax_sep = plt.subplots(figsize=(10.5, 3.8))
         sns.kdeplot(intra_sims, fill=True, alpha=0.35, color="#0f766e", lw=2.2, label=f"Intra-Category (mean={intra_sims.mean():.3f})", ax=ax_sep)
         sns.kdeplot(inter_sims, fill=True, alpha=0.30, color="#db2777", lw=2.2, label=f"Inter-Category (mean={inter_sims.mean():.3f})", ax=ax_sep)
-        ax_sep.set_title(f"Semantic Taxonomy Separability — Intra vs. Inter-Category Cosine (Δ = +{intra_sims.mean() - inter_sims.mean():.3f})")
+        ax_sep.set_title(f"Semantic Taxonomy Separability — Intra vs. Inter-Category Cosine (Δ = {intra_sims.mean() - inter_sims.mean():+.3f})")
         ax_sep.set_xlabel("Pairwise Cosine Similarity")
         ax_sep.set_ylabel("Density")
         ax_sep.legend(frameon=True)
