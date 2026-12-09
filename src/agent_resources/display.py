@@ -317,6 +317,7 @@ def render_hero_html(version: str = "0.3.0", schema_version: str = "3.0.0") -> s
         '<div style="display:flex;flex-wrap:wrap;gap:10px;">'
         f'<a href="{gh_url}" target="_blank" style="background:#14b8a6;color:#042f2e;text-decoration:none;padding:7px 14px;border-radius:8px;font-size:13px;font-weight:700;">GitHub Repository &rarr;</a>'
         f'<a href="{kg_url}" target="_blank" style="background:rgba(255,255,255,0.12);color:#f8fafc;border:1px solid rgba(255,255,255,0.28);text-decoration:none;padding:7px 14px;border-radius:8px;font-size:13px;font-weight:600;">Kaggle Dataset &rarr;</a>'
+        f'<a href="{gh_url}/blob/main/kaggle/agent-resources-analytics.ipynb" target="_blank" style="background:rgba(244,114,182,0.22);color:#fce7f3;border:1px solid rgba(249,168,212,0.42);text-decoration:none;padding:7px 14px;border-radius:8px;font-size:13px;font-weight:600;">Deep Analytics NB &rarr;</a>'
         f'<a href="{LIAM_ERD_URL}" target="_blank" style="background:rgba(99,102,241,0.25);color:#e0e7ff;border:1px solid rgba(165,180,252,0.45);text-decoration:none;padding:7px 14px;border-radius:8px;font-size:13px;font-weight:600;">Live Liam ERD &rarr;</a>'
         '<a href="https://github.com/chartdb/chartdb" target="_blank" style="background:rgba(255,255,255,0.10);color:#fde68a;border:1px solid rgba(253,224,71,0.3);text-decoration:none;padding:7px 14px;border-radius:8px;font-size:13px;font-weight:600;">ChartDB Editor &rarr;</a>'
         '<a href="https://glama.ai/mcp/reference" target="_blank" style="background:rgba(255,255,255,0.08);color:#cbd5e1;border:1px solid rgba(255,255,255,0.2);text-decoration:none;padding:7px 14px;border-radius:8px;font-size:13px;font-weight:500;">Glama API Attribution</a>'
@@ -671,8 +672,18 @@ def render_dashboard_html(
     lic_tbl = _bar_list_table(manifest.get("top_licenses", {}), "SPDX License", "linear-gradient(90deg,#7c3aed,#a78bfa)")
     pkg_v = str(manifest.get("package_version", ""))
     art_n = len(manifest.get("artifacts", {}))
+    scoped_css = (
+        f"<style>"
+        f".{uid}_root table tbody tr:nth-child(even){{background:#f8fafc;}}"
+        f".{uid}_root table tbody tr:hover{{background:#f0fdfa;transition:background 0.12s ease;}}"
+        f".{uid}_root .{uid}_tabbtn{{transition:all 0.15s ease;}}"
+        f".{uid}_root .{uid}_tabbtn:hover{{filter:brightness(0.95);}}"
+        f".{uid}_root a:hover{{text-decoration:underline;}}"
+        f"</style>"
+    )
     return (
-        "<div style=\"font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;\">"
+        f"{scoped_css}"
+        f"<div class=\"{uid}_root\" style=\"font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;\">"
         f'<div style="display:flex;flex-wrap:wrap;gap:10px;">{kpis}</div>'
         + _dq_strip_html(dq, receipt)
         + _section_card(f"Top {top_n} AI Agent Repositories", "Ranked by 7-factor composite ecosystem_score", top_tbl)

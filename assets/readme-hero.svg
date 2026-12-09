@@ -83,8 +83,8 @@
     <!-- Card 4 -->
     <rect x="932" y="256" width="292" height="96" rx="14" fill="#0f172a" fill-opacity="0.78" stroke="#1e293b" stroke-width="1.5"/>
     <rect x="932" y="256" width="292" height="3" rx="1.5" fill="#f59e0b"/>
-    <text x="952" y="286" font-size="12" font-weight="700" letter-spacing="0.8" fill="#fde68a">QUALITY GATES</text>
-    <text x="952" y="320" font-size="28" font-weight="800" fill="#ffffff">Pandera + 93% Cov</text>
-    <text x="952" y="340" font-size="12" fill="#94a3b8">0 dupes · 0 FK leaks · DQ-gated Kaggle publish</text>
+    <text x="952" y="286" font-size="12" font-weight="700" letter-spacing="0.8" fill="#fde68a">QUALITY &amp; ANALYTICS</text>
+    <text x="952" y="320" font-size="28" font-weight="800" fill="#ffffff">14-Module Atlas</text>
+    <text x="952" y="340" font-size="12" fill="#94a3b8">Pandera + 94% cov · Multi-lib + OSS embeddings</text>
   </g>
 </svg>

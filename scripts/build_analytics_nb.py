@@ -36,23 +36,41 @@ def code_cell(title: str, body: str) -> dict:
 
 
 HERO_MD = f"""
-<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;border-radius:14px;overflow:hidden;border:1px solid #1e293b;box-shadow:0 8px 24px rgba(15,23,42,0.14);margin-bottom:12px;">
-  <div style="background:linear-gradient(135deg,#0f172a 0%,#1e293b 52%,#0f766e 100%);padding:24px 28px;color:#f8fafc;">
-    <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
-      <span style="background:rgba(20,184,166,0.22);border:1px solid rgba(94,234,212,0.45);color:#99f6e4;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;">v{__version__} &middot; Schema 3.0.0</span>
-      <span style="background:rgba(56,189,248,0.18);border:1px solid rgba(125,211,252,0.4);color:#bae6fd;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;">Plotly &middot; Seaborn &middot; Matplotlib</span>
-      <span style="background:rgba(167,139,250,0.2);border:1px solid rgba(196,181,253,0.4);color:#ddd6fe;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;">SciPy &middot; scikit-learn &middot; NetworkX</span>
-      <span style="background:rgba(244,114,182,0.2);border:1px solid rgba(249,168,212,0.4);color:#fbcfe8;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;">OSS Semantic &amp; Omni Embeddings (BGE / CLIP / UMAP)</span>
-      <span style="background:rgba(251,191,36,0.2);border:1px solid rgba(253,224,71,0.4);color:#fef08a;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;">Polars + SQLite (13 Views)</span>
+<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;border-radius:16px;overflow:hidden;border:1px solid #1e293b;box-shadow:0 12px 32px rgba(15,23,42,0.18);margin-bottom:14px;">
+  <div style="height:4px;background:linear-gradient(90deg,#14b8a6 0%,#38bdf8 45%,#818cf8 75%,#f472b6 100%);"></div>
+  <div style="background:linear-gradient(135deg,#090d16 0%,#0f172a 50%,#0f3d3e 100%);padding:26px 30px;color:#f8fafc;">
+    <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+      <span style="background:rgba(20,184,166,0.22);border:1px solid rgba(94,234,212,0.45);color:#99f6e4;padding:3px 11px;border-radius:999px;font-size:12px;font-weight:700;">v{__version__} &middot; Schema 3.0.0</span>
+      <span style="background:rgba(56,189,248,0.18);border:1px solid rgba(125,211,252,0.4);color:#bae6fd;padding:3px 11px;border-radius:999px;font-size:12px;font-weight:600;">Plotly &middot; Seaborn &middot; Matplotlib</span>
+      <span style="background:rgba(167,139,250,0.2);border:1px solid rgba(196,181,253,0.4);color:#ddd6fe;padding:3px 11px;border-radius:999px;font-size:12px;font-weight:600;">SciPy &middot; scikit-learn &middot; NetworkX</span>
+      <span style="background:rgba(244,114,182,0.2);border:1px solid rgba(249,168,212,0.4);color:#fbcfe8;padding:3px 11px;border-radius:999px;font-size:12px;font-weight:600;">OSS Semantic &amp; Omni Embeddings (BGE / CLIP / UMAP)</span>
+      <span style="background:rgba(251,191,36,0.2);border:1px solid rgba(253,224,71,0.4);color:#fef08a;padding:3px 11px;border-radius:999px;font-size:12px;font-weight:600;">Polars + SQLite (13 Views)</span>
     </div>
-    <h1 style="margin:0 0 8px 0;font-size:25px;font-weight:800;letter-spacing:-0.02em;color:#ffffff;">AI Agent Ecosystem &mdash; Deep Analytics, Semantic Embeddings &amp; Discovery Atlas</h1>
-    <p style="margin:0;font-size:14px;line-height:1.55;color:#cbd5e1;max-width:900px;">
-      Comprehensive exploratory, statistical, network, ML, and vector-embedding analysis of the <code>wyattowalsh/agent-resources-db</code>
-      Medallion dataset. Combines interactive <b>Plotly</b> explorers, publication-grade <b>Seaborn &amp; Matplotlib</b>
-      statistical distributions, <b>SciPy</b> hypothesis tests, <b>scikit-learn</b> PCA/K-Means archetype clustering &amp;
-      TF-IDF mining, <b>NetworkX</b> topic co-occurrence graphs, and zero-cost open-weights <b>Semantic &amp; Omni-Modal Embeddings</b>
-      (<code>BAAI/bge-small-en-v1.5</code> / <code>nomic-embed</code> / <code>CLIP</code> + UMAP/t-SNE + Cosine Search) across all 13 SQL views.
+    <h1 style="margin:0 0 8px 0;font-size:26px;font-weight:800;letter-spacing:-0.025em;color:#ffffff;">AI Agent Ecosystem &mdash; Deep Analytics, Semantic Embeddings &amp; Discovery Atlas</h1>
+    <p style="margin:0;font-size:14px;line-height:1.6;color:#cbd5e1;max-width:920px;">
+      Publication-grade exploratory, statistical, network, ML, and vector-embedding atlas of the <code>wyattowalsh/agent-resources-db</code>
+      Medallion dataset. Unifies custom-themed <b>Plotly</b> explorers, <b>Seaborn &amp; Matplotlib</b> distributions, <b>SciPy</b> tests,
+      <b>scikit-learn</b> PCA/K-Means/TF-IDF, <b>NetworkX</b> topic constellations, and zero-cost open-weights
+      <b>Semantic &amp; Omni-Modal Embeddings</b> (<code>BAAI/bge-small-en-v1.5</code> / <code>CLIP</code> + UMAP/t-SNE + Cosine Search).
     </p>
+  </div>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;padding:14px 20px;background:#f8fafc;border-top:1px solid #e2e8f0;color:#0f172a;">
+    <div style="background:#fff;border:1px solid #e2e8f0;border-left:3px solid #0f766e;border-radius:10px;padding:10px 12px;">
+      <div style="font-size:11px;font-weight:800;text-transform:uppercase;color:#0f766e;letter-spacing:0.05em;">Modules 1–4 · Stats &amp; Structure</div>
+      <div style="font-size:12px;color:#475569;margin-top:3px;">KPIs, Lorenz/Gini, Zipf fit, Sunburst, Violin/Boxen, Spearman &amp; Freshness ECDF</div>
+    </div>
+    <div style="background:#fff;border:1px solid #e2e8f0;border-left:3px solid #0284c7;border-radius:10px;padding:10px 12px;">
+      <div style="font-size:11px;font-weight:800;text-transform:uppercase;color:#0284c7;letter-spacing:0.05em;">Modules 5–7 · Discovery &amp; MCP</div>
+      <div style="font-size:12px;color:#475569;margin-top:3px;">Hidden Gems, Rising Newcomers, Category Champions &amp; MCP Powerhouses</div>
+    </div>
+    <div style="background:#fff;border:1px solid #e2e8f0;border-left:3px solid #7c3aed;border-radius:10px;padding:10px 12px;">
+      <div style="font-size:11px;font-weight:800;text-transform:uppercase;color:#7c3aed;letter-spacing:0.05em;">Modules 8–12 · ML, Graph &amp; Text</div>
+      <div style="font-size:12px;color:#475569;margin-top:3px;">PCA/K-Means, Registry Jaccard, Topic NetworkX, Licenses, README &amp; TF-IDF</div>
+    </div>
+    <div style="background:#fff;border:1px solid #e2e8f0;border-left:3px solid #db2777;border-radius:10px;padding:10px 12px;">
+      <div style="font-size:11px;font-weight:800;text-transform:uppercase;color:#db2777;letter-spacing:0.05em;">Modules 13–14 · OSS Embeddings</div>
+      <div style="font-size:12px;color:#475569;margin-top:3px;">BGE/FastEmbed/LSA + Omni Fusion, UMAP Atlas, Semantic Search, Competitor Radar &amp; CLIP</div>
+    </div>
   </div>
 </div>
 """
@@ -76,6 +94,7 @@ import numpy as np
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
+import plotly.io as pio
 import polars as pl
 import seaborn as sns
 from IPython.display import HTML, display
@@ -85,15 +104,42 @@ from sklearn.decomposition import PCA
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.preprocessing import StandardScaler
 
-# Publication-grade Matplotlib & Seaborn defaults
-sns.set_theme(style="whitegrid", context="notebook", palette="deep")
+# Unified Atlas Visual Design System (Plotly + Seaborn + Matplotlib)
+ATLAS_PALETTE = ["#0f766e", "#0284c7", "#7c3aed", "#d97706", "#059669", "#e11d48", "#4f46e5", "#0891b2"]
+pio.templates["agent_atlas"] = go.layout.Template(
+    layout=go.Layout(
+        font={"family": "Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif", "color": "#0f172a", "size": 12.5},
+        title={"font": {"size": 16, "color": "#0f172a"}, "x": 0.01, "xanchor": "left"},
+        colorway=ATLAS_PALETTE,
+        paper_bgcolor="#ffffff",
+        plot_bgcolor="#ffffff",
+        xaxis={"gridcolor": "#e2e8f0", "linecolor": "#cbd5e1", "zerolinecolor": "#cbd5e1"},
+        yaxis={"gridcolor": "#e2e8f0", "linecolor": "#cbd5e1", "zerolinecolor": "#cbd5e1"},
+        hoverlabel={"bgcolor": "#0f172a", "bordercolor": "#14b8a6", "font": {"color": "#f8fafc", "size": 12}},
+        margin={"t": 58, "l": 52, "r": 24, "b": 48},
+    )
+)
+pio.templates.default = "agent_atlas"
+
+sns.set_theme(style="whitegrid", context="notebook", palette=ATLAS_PALETTE)
 plt.rcParams.update(
     {
-        "figure.dpi": 120,
+        "figure.dpi": 125,
+        "figure.facecolor": "#ffffff",
+        "axes.facecolor": "#ffffff",
+        "axes.edgecolor": "#cbd5e1",
         "axes.spines.top": False,
         "axes.spines.right": False,
         "axes.titleweight": "bold",
+        "axes.titlesize": 12.5,
+        "axes.titlepad": 10,
         "axes.labelweight": "semibold",
+        "grid.color": "#e2e8f0",
+        "grid.linestyle": "--",
+        "grid.alpha": 0.75,
+        "legend.frameon": True,
+        "legend.facecolor": "#ffffff",
+        "legend.edgecolor": "#e2e8f0",
     }
 )
 
@@ -164,32 +210,40 @@ def render_table(df: pl.DataFrame, title: str, subtitle: str = "", link_col: str
     if df.height == 0:
         display(HTML(f"<p style='color:#64748b;font-family:system-ui;'><i>{html.escape(title)}: no rows matched.</i></p>"))
         return
-    th_s = "text-align:left;padding:8px 10px;font-size:11px;text-transform:uppercase;color:#475569;border-bottom:2px solid #e2e8f0;background:#f8fafc;"
-    td_s = "padding:7px 10px;font-size:12.5px;color:#1e293b;border-bottom:1px solid #f1f5f9;"
+    th_s = "text-align:left;padding:9px 11px;font-size:11px;text-transform:uppercase;letter-spacing:0.04em;color:#475569;border-bottom:2px solid #e2e8f0;background:#f8fafc;"
+    td_s = "padding:8px 11px;font-size:12.5px;color:#1e293b;border-bottom:1px solid #f1f5f9;"
     headers = "".join(f"<th style='{th_s}'>{html.escape(c)}</th>" for c in df.columns)
     trs = []
-    for row in df.iter_rows(named=True):
+    for idx, row in enumerate(df.iter_rows(named=True)):
+        row_bg = "#ffffff" if idx % 2 == 0 else "#f8fafc"
         tds = []
         for col_name, val in row.items():
+            align = ""
             if col_name == link_col and val:
                 esc = html.escape(str(val))
                 cell = f"<a href='https://github.com/{esc}' target='_blank' style='color:#0f766e;font-weight:700;text-decoration:none;'>{esc}</a>"
-            elif isinstance(val, float):
-                cell = f"{val:,.3f}" if abs(val) < 10 else f"{val:,.1f}"
+            elif col_name in ("primary_category", "nearest_centroid", "category_a", "cluster") and val:
+                cell = f"<span style='display:inline-block;background:#f0fdfa;color:#0f766e;border:1px solid #ccfbf1;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap;'>{html.escape(str(val))}</span>"
             elif isinstance(val, bool):
-                cell = "Yes" if val else "No"
+                bg, fg, lbl = ("#dcfce7", "#166534", "Yes") if val else ("#f1f5f9", "#475569", "No")
+                cell = f"<span style='background:{bg};color:{fg};padding:2px 7px;border-radius:999px;font-size:11px;font-weight:700;'>{lbl}</span>"
+            elif isinstance(val, float):
+                align = "text-align:right;font-variant-numeric:tabular-nums;"
+                cell = f"{val:,.3f}" if abs(val) < 10 else f"{val:,.1f}"
             elif isinstance(val, int):
+                align = "text-align:right;font-variant-numeric:tabular-nums;font-weight:600;"
                 cell = f"{val:,}"
             else:
                 cell = html.escape(str(val if val is not None else "—"))
-            tds.append(f"<td style='{td_s}'>{cell}</td>")
-        trs.append(f"<tr>{''.join(tds)}</tr>")
+            tds.append(f"<td style='{td_s}{align}'>{cell}</td>")
+        trs.append(f"<tr style='background:{row_bg};'>{''.join(tds)}</tr>")
     card = (
-        "<div style='font-family:system-ui,sans-serif;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:14px 16px;margin:10px 0;'>"
-        f"<div style='display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;margin-bottom:8px;'>"
-        f"<h3 style='margin:0;font-size:15px;color:#0f172a;'>{html.escape(title)}</h3>"
+        "<style>.ardb_tbl tbody tr:hover{background:#f0fdfa !important;transition:background 0.12s ease;}</style>"
+        "<div style='font-family:Inter,-apple-system,system-ui,sans-serif;background:#fff;border:1px solid #e2e8f0;border-top:3px solid #0f766e;border-radius:12px;padding:15px 18px;margin:12px 0;box-shadow:0 2px 8px rgba(15,23,42,0.04);'>"
+        f"<div style='display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:6px;margin-bottom:10px;'>"
+        f"<h3 style='margin:0;font-size:15px;font-weight:800;color:#0f172a;'>{html.escape(title)}</h3>"
         f"<span style='font-size:12px;color:#64748b;'>{html.escape(subtitle)}</span></div>"
-        f"<div style='overflow-x:auto;'><table style='width:100%;border-collapse:collapse;'><thead><tr>{headers}</tr></thead>"
+        f"<div style='overflow-x:auto;'><table class='ardb_tbl' style='width:100%;border-collapse:collapse;'><thead><tr>{headers}</tr></thead>"
         f"<tbody>{''.join(trs)}</tbody></table></div></div>"
     )
     display(HTML(card))
@@ -354,7 +408,7 @@ if gems_df.height > 0:
         title="Hidden Gems Explorer — Active Licensed Repos (50–5,000 ★) by Velocity & Gem Score",
         labels={"stars": "GitHub Stars (log scale)", "stars_per_day": "Damped Star Velocity (★/day)"},
     )
-    fig.update_layout(template="plotly_white", height=480)
+    fig.update_layout(height=480)
     fig.show()
 
 render_table(
@@ -380,7 +434,7 @@ if rising_df.height > 0:
         title="Breakout Newcomers (<=180 Days) — Age vs. Damped Star Velocity",
         labels={"age_days": "Repository Age (days)", "stars_per_day": "Stars / Day"},
     )
-    fig.update_layout(template="plotly_white", height=450)
+    fig.update_layout(height=450)
     fig.show()
 
 render_table(
@@ -414,7 +468,7 @@ if mcp_df.height > 0:
         title="MCP Powerhouses — Introspected Tool Depth vs. GitHub Stars (log scale)",
         labels={"total_tools": "Introspected MCP Tools", "stars": "GitHub Stars (log)"},
     )
-    fig_mcp.update_layout(template="plotly_white", height=440)
+    fig_mcp.update_layout(height=440)
     fig_mcp.show()
 
 render_table(
@@ -437,7 +491,7 @@ if listings_df.height > 0 and "package_registry" in listings_df.columns:
             color_continuous_scale="Purples", text="packages",
             title="MCP & Agent Package Distribution Ecosystems (npm, PyPI, OCI, etc.)",
         )
-        fig_pkg.update_layout(template="plotly_white", showlegend=False, height=360)
+        fig_pkg.update_layout(showlegend=False, height=360)
         fig_pkg.show()
 """,
     ),
@@ -470,7 +524,7 @@ if len(ml_pd) >= 15:
         title=f"Ecosystem Archetypes — PCA + K-Means (k={k}, PC1={var_exp[0]:.1f}%, PC2={var_exp[1]:.1f}% var)",
         labels={"pc1": f"PC1 ({var_exp[0]:.1f}%)", "pc2": f"PC2 ({var_exp[1]:.1f}%)"},
     )
-    fig_pca.update_layout(template="plotly_white", height=500)
+    fig_pca.update_layout(height=500)
     fig_pca.show()
 
     summary_pd = (
@@ -515,7 +569,7 @@ if listings_df.height > 0:
                 colorbar={"title": "Jaccard %"},
             )
         )
-        fig.update_layout(title="Cross-Registry GitHub Repo Overlap (Pairwise Jaccard Similarity %)", template="plotly_white", height=460)
+        fig.update_layout(title="Cross-Registry GitHub Repo Overlap (Pairwise Jaccard Similarity %)", height=460)
         fig.show()
 """,
     ),
@@ -595,7 +649,7 @@ if eco_df.height >= 2:
         y=["repos_total", "active_90d_repos", "official_repos"], markers=True,
         title="Daily Ecosystem Growth Trajectory (UTC Snapshots)",
     )
-    fig.update_layout(template="plotly_white", height=380)
+    fig.update_layout(height=380)
     fig.show()
     mom_df = query_sql("SELECT * FROM v_repo_momentum WHERE days_observed >= 2 LIMIT 20")
     render_table(mom_df.select(["full_name", "primary_category", "days_observed", "stars", "stars_delta", "rank_delta", "score_delta"]), "Top 20 7-Day Momentum Movers", "v_repo_momentum")
@@ -625,7 +679,7 @@ if topics_df.height > 0:
         ).group_by(["status", "stage_bucket"]).len().sort("len", descending=True)
     )
     fig_gov = px.bar(gov_df.to_pandas(), x="stage_bucket", y="len", color="status", text="len", title="4-Stage GitHub Topic Pruning Governance Breakdown")
-    fig_gov.update_layout(template="plotly_white", height=360)
+    fig_gov.update_layout(height=360)
     fig_gov.show()
 
 if readmes_df.height > 0 and "readme_text" in readmes_df.columns:
@@ -654,7 +708,7 @@ if readmes_df.height > 0 and "readme_text" in readmes_df.columns:
         color="share_pct", color_continuous_scale="Teal",
         title=f"Technology Stack Signal Across Top {len(texts):,} Cached READMEs (% Mentioning)",
     )
-    fig_sig.update_layout(yaxis={"categoryorder": "total ascending"}, template="plotly_white", showlegend=False, height=420)
+    fig_sig.update_layout(yaxis={"categoryorder": "total ascending"}, showlegend=False, height=420)
     fig_sig.show()
 
 # TF-IDF Distinctive Bigram Mining on Repo Descriptions + Optional WordCloud
@@ -809,7 +863,7 @@ fig_atlas = px.scatter(
     title=f"Interactive Semantic Ecosystem Atlas ({proj_method} · {embed_backend})",
     labels={"x": f"{proj_method}-1", "y": f"{proj_method}-2"},
 )
-fig_atlas.update_layout(template="plotly_white", height=560)
+fig_atlas.update_layout(height=560)
 fig_atlas.show()
 
 # 2) Seaborn KDE Contour Density + Category Semantic Centroid Similarity Heatmap
@@ -827,8 +881,14 @@ if len(c_names) >= 2:
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(15.0, 5.6))
     top6 = sem_pd["primary_category"].value_counts().head(6).index.tolist()
     sub_pd = sem_pd[sem_pd["primary_category"].isin(top6)]
-    sns.scatterplot(data=sub_pd, x="x", y="y", hue="primary_category", alpha=0.45, s=22, ax=ax1)
-    sns.kdeplot(data=sub_pd, x="x", y="y", hue="primary_category", levels=3, linewidths=1.2, legend=False, ax=ax1)
+    sns.scatterplot(data=sub_pd, x="x", y="y", hue="primary_category", alpha=0.5, s=24, ax=ax1)
+    try:
+        kde_cats = sub_pd["primary_category"].value_counts()
+        kde_pd = sub_pd[sub_pd["primary_category"].isin(kde_cats[kde_cats >= 8].index)]
+        if len(kde_pd) >= 8:
+            sns.kdeplot(data=kde_pd, x="x", y="y", hue="primary_category", levels=3, linewidths=1.2, legend=False, ax=ax1)
+    except Exception:
+        pass
     ax1.set_title(f"Top-6 Category Semantic Density Contours ({proj_method} + Seaborn KDE)")
     ax1.set_xlabel(f"{proj_method}-1")
     ax1.set_ylabel(f"{proj_method}-2")
@@ -863,26 +923,32 @@ def encode_query(text: str) -> np.ndarray:
     return normalize(_lsa_svd.transform(_lsa_vec.transform([text])))[0].astype(np.float32)
 
 
-def semantic_search(query: str, top_k: int = 8, category: str | None = None, min_stars: int = 0) -> pl.DataFrame:
+def semantic_search(query: str, top_k: int = 8, category: str | None = None, min_stars: int = 0, mode: str = "semantic") -> pl.DataFrame:
     q_vec = encode_query(query)
-    scores = raw_text_vecs @ q_vec
+    text_scores = raw_text_vecs @ q_vec
+    if mode == "omni":
+        eco_norm = np.clip(sem_pd["ecosystem_score"].to_numpy(dtype=np.float32), 0.0, 1.0)
+        scores = SEMANTIC_WEIGHT * text_scores + (1.0 - SEMANTIC_WEIGHT) * eco_norm
+    else:
+        scores = text_scores
     res = sem_pd.copy()
-    res["cosine_sim"] = np.round(scores, 4)
+    res["score"] = np.round(scores, 4)
     if category:
         res = res[res["primary_category"] == category]
     if min_stars > 0:
         res = res[res["stars"] >= min_stars]
-    cols = ["full_name", "primary_category", "cosine_sim", "stars", "language", "desc_short"]
-    return pl.from_pandas(res.sort_values("cosine_sim", ascending=False).head(top_k)[cols])
+    cols = ["full_name", "primary_category", "score", "stars", "language", "desc_short"]
+    return pl.from_pandas(res.sort_values("score", ascending=False).head(top_k)[cols])
 
 
 example_queries = [
-    "browser automation and Playwright web scraping MCP server",
-    "persistent long-term memory and knowledge graph for AI coding agents",
-    "SQLite or Postgres database inspection and SQL query tool for LLMs",
+    ("browser automation and Playwright web scraping MCP server", "semantic"),
+    ("persistent long-term memory and knowledge graph for AI coding agents", "semantic"),
+    ("SQLite or Postgres database inspection and SQL query tool for LLMs", "omni"),
 ]
-for q in example_queries:
-    render_table(semantic_search(q, top_k=6), f"Semantic Search: '{q}'", f"Top cosine matches via {embed_backend}")
+for q, mode in example_queries:
+    lbl = "Omni-Ranked (85% Semantic + 15% Eco Score)" if mode == "omni" else "Pure Semantic Cosine"
+    render_table(semantic_search(q, top_k=6, mode=mode), f"Search ({lbl}): '{q}'", f"Top matches via {embed_backend}")
 
 # 2) Direct Competitor / Near-Duplicate Radar (distinct GitHub orgs with highest semantic similarity)
 if len(sem_pd) >= 10:
