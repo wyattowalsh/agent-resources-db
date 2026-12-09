@@ -94,6 +94,14 @@ class DataQualityReport(BaseModel):
     pandera_gold_valid: bool = PydanticField(description="True if GoldAgentRepoMartSchema Pandera Polars validation passed")
     pandera_error: str = PydanticField(default="", description="Detailed Pandera schema error message when pandera_gold_valid is False")
     source_coverage: dict[str, int] = PydanticField(description="Count of Gold repositories matched per external directory source")
+    source_coverage_deltas: dict[str, dict[str, float | int | None]] = PydanticField(
+        default_factory=dict,
+        description="Per-source coverage deltas compared against the most recent prior UTC ecosystem snapshot",
+    )
+    source_regression_warnings: list[str] = PydanticField(
+        default_factory=list,
+        description="Non-blocking warnings for sources whose coverage dropped >=50% from a prior snapshot with >=10 repos",
+    )
 
 
 class PublishReceipt(BaseModel):

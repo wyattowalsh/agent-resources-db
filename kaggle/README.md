@@ -13,7 +13,14 @@ All four notebooks are auto-generated, AST-checked, and `nbformat` v4 validated 
 
 1. Attach the `wyattowalsh/agent-resources-db` Kaggle Dataset (or let `kagglehub.dataset_download` fetch it automatically).
 2. Run **Part 1** for a fast visual overview, **Part 2** for clustering/network/registry diagnostics, and **Part 3** for zero-API-key vector search and semantic mapping.
-3. Rebuild locally after edits:
+3. Or query the Gold Parquet directly in 3 lines with Polars or DuckDB:
+
+```python
+import duckdb
+duckdb.sql("SELECT full_name, primary_category, stars, ecosystem_score FROM 'gold_agent_repo_mart.parquet' ORDER BY ecosystem_score DESC LIMIT 10").show()
+```
+
+4. Rebuild locally after edits:
 
 ```bash
 uv run python -W error scripts/build_kaggle_nb.py

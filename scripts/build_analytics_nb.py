@@ -223,10 +223,11 @@ def render_section(num: str, title: str, subtitle: str, accent: str = "#0f766e")
     )
 
 
-def render_table(df: pl.DataFrame, title: str, subtitle: str = "", link_col: str = "full_name") -> None:
+def render_table(df: pl.DataFrame, title: str, subtitle: str = "", link_col: str | tuple[str, ...] = "full_name") -> None:
     if df.height == 0:
         display(HTML(f"<p style='color:#64748b;font-family:system-ui;'><i>{html.escape(title)}: no rows matched.</i></p>"))
         return
+    link_cols = (link_col,) if isinstance(link_col, str) else tuple(link_col)
     th_s = "text-align:left;padding:9px 11px;font-size:11px;text-transform:uppercase;letter-spacing:0.04em;color:#475569;border-bottom:2px solid #e2e8f0;background:#f8fafc;"
     td_s = "padding:8px 11px;font-size:12.5px;color:#1e293b;border-bottom:1px solid #f1f5f9;"
     headers = "".join(f"<th style='{th_s}'>{html.escape(c)}</th>" for c in df.columns)
@@ -236,9 +237,9 @@ def render_table(df: pl.DataFrame, title: str, subtitle: str = "", link_col: str
         tds = []
         for col_name, val in row.items():
             align = ""
-            if col_name == link_col and val:
+            if col_name in link_cols and val:
                 esc = html.escape(str(val))
-                cell = f"<a href='https://github.com/{esc}' target='_blank' style='color:#0f766e;font-weight:700;text-decoration:none;'>{esc}</a>"
+                cell = f"<a href='https://github.com/{esc}' target='_blank' rel='noopener noreferrer' style='color:#0f766e;font-weight:700;text-decoration:none;'>{esc}</a>"
             elif col_name in ("primary_category", "nearest_centroid", "category_a", "cluster") and val:
                 cell = f"<span style='display:inline-block;background:#f0fdfa;color:#0f766e;border:1px solid #ccfbf1;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap;'>{html.escape(str(val))}</span>"
             elif isinstance(val, bool):
@@ -276,8 +277,8 @@ print(
 ATTRIBUTION_SNIPPET = """
 display(HTML(
     "<div style='font-family:system-ui;margin-top:12px;padding:10px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;font-size:12px;color:#64748b;'>"
-    "<b>Attribution:</b> Dataset includes records from <a href='https://glama.ai/mcp/reference' target='_blank' style='color:#0f766e;font-weight:600;'>Glama</a> "
-    "(canonical <code>glama_url</code> preserved) and the <a href='https://mcptoplist.com' target='_blank' style='color:#0f766e;font-weight:600;'>mcptoplist.com</a> "
+    "<b>Attribution:</b> Dataset includes records from <a href='https://glama.ai/mcp/reference' target='_blank' rel='noopener noreferrer' style='color:#0f766e;font-weight:600;'>Glama</a> "
+    "(canonical <code>glama_url</code> preserved) and the <a href='https://mcptoplist.com' target='_blank' rel='noopener noreferrer' style='color:#0f766e;font-weight:600;'>mcptoplist.com</a> "
     "MCP Ecosystem Dataset (CC BY 4.0, PulseMCP index).</div>"
 ))
 """
@@ -1060,7 +1061,10 @@ if len(omni_docs) >= 15:
         coords_2d = TSNE(n_components=2, perplexity=perp, metric="cosine", init="pca", learning_rate="auto", random_state=42).fit_transform(raw_text_vecs)
 else:
     proj_method = "PCA"
-    coords_2d = PCA(n_components=2, random_state=42).fit_transform(raw_text_vecs)
+    n_pca = min(2, raw_text_vecs.shape[0], raw_text_vecs.shape[1])
+    coords_2d = np.zeros((raw_text_vecs.shape[0], 2), dtype=np.float32)
+    if n_pca >= 1:
+        coords_2d[:, :n_pca] = PCA(n_components=n_pca, random_state=42).fit_transform(raw_text_vecs)
 
 sem_pd = embed_df.select(["id", "full_name", "primary_category", "language", "stars", "stars_per_day", "ecosystem_score", "description"]).to_pandas()
 sem_pd["x"] = coords_2d[:, 0]
@@ -1193,9 +1197,10 @@ if len(sem_pd) >= 10:
     s_pure = raw_text_vecs @ q_bench
     s_omni = SEMANTIC_WEIGHT * s_pure + (1.0 - SEMANTIC_WEIGHT) * np.clip(sem_pd["ecosystem_score"].to_numpy(dtype=np.float32), 0.0, 1.0)
     rho, _ = stats.spearmanr(s_pure, s_omni)
+    rho_str = f"{rho:.3f}" if np.isfinite(rho) else "n/a"
     display(HTML(
         "<div style='font-family:system-ui;padding:10px 14px;background:#f0fdfa;border:1px solid #99f6e4;border-radius:10px;font-size:12.5px;color:#0f766e;margin:8px 0;'>"
-        f"<b>Semantic vs. Omni Rank Correlation (Spearman &rho; = {rho:.3f}):</b> "
+        f"<b>Semantic vs. Omni Rank Correlation (Spearman &rho; = {rho_str}):</b> "
         "Blending 15% Gold ecosystem telemetry preserves topical relevance while promoting battle-tested, actively maintained tools.</div>"
     ))
 
@@ -1232,7 +1237,7 @@ if len(sem_pd) >= 10:
             pl.DataFrame(comp_rows),
             "Direct Competitor & Parallel Implementation Radar",
             "Highest cross-organization semantic cosine pairs (different GitHub owners)",
-            link_col="repo_a",
+            link_col=("repo_a", "repo_b"),
         )
 
 # Optional Omni-Modal (Text + Vision) Embeddings Hook (Open-Weights CLIP / SigLIP)

@@ -223,7 +223,33 @@ def classify_repo(
     return classify_with_registry(topics_json, desc, listing_types, full_name=full_name)
 
 
-def run_data_quality_gates(gold_df: pl.DataFrame) -> dict:
+def compute_source_coverage_regression(
+    current_coverage: dict[str, int],
+    prior_coverage: dict[str, int] | None,
+    *,
+    min_prior: int = 10,
+    drop_ratio: float = 0.5,
+) -> tuple[dict[str, dict[str, float | int | None]], list[str]]:
+    """Compare per-source Gold coverage against the most recent prior UTC snapshot to flag silent scraper drops."""
+    if not prior_coverage:
+        return {}, []
+    deltas: dict[str, dict[str, float | int | None]] = {}
+    warnings: list[str] = []
+    for src in sorted(set(current_coverage) | set(prior_coverage)):
+        prev_n = int(prior_coverage.get(src, 0))
+        curr_n = int(current_coverage.get(src, 0))
+        delta = curr_n - prev_n
+        pct_change = round(100.0 * delta / prev_n, 2) if prev_n > 0 else None
+        deltas[src] = {"previous": prev_n, "current": curr_n, "delta": delta, "pct_change": pct_change}
+        if prev_n >= min_prior and curr_n <= int(prev_n * drop_ratio):
+            warnings.append(f"{src}: dropped from {prev_n:,} to {curr_n:,} ({pct_change:+.1f}%)")
+    return deltas, warnings
+
+
+def run_data_quality_gates(
+    gold_df: pl.DataFrame,
+    prior_source_coverage: dict[str, int] | None = None,
+) -> dict:
     """Runs automated DQ assertions + Pandera Polars schema validation before packaging the Kaggle Dataset."""
     dup_repos = gold_df.height - gold_df["full_name_lower"].n_unique() if gold_df.height else 0
     archived_leaks = int(gold_df.filter(pl.col("is_archived") | pl.col("is_fork")).height) if gold_df.height else 0
@@ -249,6 +275,10 @@ def run_data_quality_gates(gold_df: pl.DataFrame) -> dict:
         s: int(gold_df.filter(pl.col(f"is_on_{s}")).height) if (gold_df.height and f"is_on_{s}" in gold_df.columns) else 0
         for s in active_sources()
     }
+    source_deltas, regression_warnings = compute_source_coverage_regression(source_coverage, prior_source_coverage)
+    for warn in regression_warnings:
+        logger.warning(f"Source coverage regression detected (non-blocking): {warn}")
+
     passed = (dup_repos == 0) and (archived_leaks == 0) and (glama_missing_url == 0) and (fk_violations == 0) and pandera_ok
     report_obj = DataQualityReport(
         passed=passed,
@@ -261,6 +291,8 @@ def run_data_quality_gates(gold_df: pl.DataFrame) -> dict:
         pandera_gold_valid=pandera_ok,
         pandera_error=pandera_err,
         source_coverage=source_coverage,
+        source_coverage_deltas=source_deltas,
+        source_regression_warnings=regression_warnings,
     )
     report = report_obj.model_dump()
     if passed:
@@ -526,19 +558,31 @@ def build_gold_marts(
         for row in gold_df.iter_rows(named=True)
     ]
 
+    prior_source_coverage: dict[str, int] | None = None
     with Session(engine) as session:
         session.exec(sa_delete(GoldAgentRepoMart))
         session.add_all(gold_objects)
         session.commit()
+        prev_eco = session.exec(
+            select(GoldDailyEcosystemSnapshot)
+            .where(col(GoldDailyEcosystemSnapshot.snapshot_date) < snapshot_date)
+            .order_by(col(GoldDailyEcosystemSnapshot.snapshot_date).desc())
+        ).first()
+        if prev_eco and prev_eco.source_coverage_json:
+            try:
+                parsed_cov = json.loads(prev_eco.source_coverage_json)
+                if isinstance(parsed_cov, dict):
+                    prior_source_coverage = {str(k): int(v) for k, v in parsed_cov.items()}
+            except Exception:
+                prior_source_coverage = None
 
     create_analytical_views()
-    dq_report = run_data_quality_gates(gold_df)
+    dq_report = run_data_quality_gates(gold_df, prior_source_coverage=prior_source_coverage)
 
     # Record run telemetry + idempotent UTC daily snapshots (per-repo & macro ecosystem)
     stage_errs = stage_errors if stage_errors is not None else {}
     finished = utcnow()
     approved_topics_n = sum(1 for t in topic_rows if t.get("status") == "keep")
-    run_status = "success" if (dq_report["passed"] and not stage_errs) else "partial"
 
     gap_mart_df = (
         reg_agg.join(gh_clean.select(["full_name_lower"]), left_on="github_full_name_lower", right_on="full_name_lower", how="anti")
@@ -671,7 +715,13 @@ def build_gold_marts(
                     topics_approved=approved_topics_n,
                     readmes_cached=len(rm_full_rows),
                     dq_passed=bool(dq_report["passed"]),
-                    notes_json=json.dumps({"source_coverage": dq_report["source_coverage"], "stage_errors": stage_errs}),
+                    notes_json=json.dumps(
+                        {
+                            "source_coverage": dq_report["source_coverage"],
+                            "source_regression_warnings": dq_report["source_regression_warnings"],
+                            "stage_errors": stage_errs,
+                        }
+                    ),
                 )
             )
             session.commit()

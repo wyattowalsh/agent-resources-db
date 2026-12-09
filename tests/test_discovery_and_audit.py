@@ -660,8 +660,10 @@ def test_clients_fault_injection_and_corrupt_db_recovery(
 def test_all_external_links_include_noopener_noreferrer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Every target=_blank anchor rendered by display.py and chartdb.py must include rel=noopener noreferrer."""
+    """Every target=_blank anchor in display.py, chartdb.py, and all 4 Kaggle notebooks must include rel=noopener noreferrer."""
     import re
+
+    import nbformat
 
     db_path = _bind_temp_medallion(tmp_path, monkeypatch)
     init_and_upgrade_alembic()
@@ -674,6 +676,79 @@ def test_all_external_links_include_noopener_noreferrer(
         assert anchors
         for tag in anchors:
             assert 'rel="noopener noreferrer"' in tag, f"Missing rel=noopener noreferrer on: {tag}"
+
+    kaggle_dir = Path(__file__).resolve().parent.parent / "kaggle"
+    for nb_path in sorted(kaggle_dir.glob("*.ipynb")):
+        nb = nbformat.read(nb_path, as_version=4)
+        for cell in nb.cells:
+            anchors = re.findall(r"<a\b[^>]*target=[\"']_blank[\"'][^>]*>", cell.source)
+            for tag in anchors:
+                assert "noopener noreferrer" in tag, f"Missing rel=noopener noreferrer in {nb_path.name}: {tag}"
+
+
+def test_source_coverage_regression_warnings_in_gold_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """build_gold_marts flags >=50% per-source drops vs. prior UTC snapshot without falsely failing hard DQ gates."""
+    import json
+
+    _bind_temp_medallion(tmp_path, monkeypatch)
+    init_and_upgrade_alembic()
+    with Session(models_mod.engine) as session:
+        session.add(
+            models_mod.GoldDailyEcosystemSnapshot(
+                snapshot_date="2026-12-08",
+                repos_total=25,
+                active_90d_repos=20,
+                official_repos=5,
+                readmes_cached=10,
+                listings_total=30,
+                gap_repos=0,
+                total_stars=5000,
+                total_downloads=1000,
+                median_stars=100.0,
+                category_counts_json='{"mcp-server": 25}',
+                source_coverage_json='{"official_mcp": 20, "glama": 12}',
+            )
+        )
+        session.add(
+            SilverRepo(
+                id=401,
+                full_name="acme/only-survivor",
+                full_name_lower="acme/only-survivor",
+                description="Surviving MCP server",
+                stars=300,
+                forks=30,
+                language="Python",
+                license_spdx="MIT",
+                created_at="2025-05-01T00:00:00Z",
+                pushed_at="2026-12-09T00:00:00Z",
+                topics_json='["mcp-server"]',
+            )
+        )
+        session.add(
+            SilverRegistryListing(
+                source="official_mcp",
+                external_id="acme/only-survivor",
+                listing_type="mcp_server",
+                name="only-survivor",
+                github_full_name_lower="acme/only-survivor",
+                is_official=True,
+            )
+        )
+        session.commit()
+
+    gold_df = build_gold_marts()
+    assert gold_df.height == 1
+    manifest = json.loads((tmp_path / "gold_manifest.json").read_text(encoding="utf-8"))
+    dq = manifest["data_quality"]
+    assert dq["passed"] is True
+    assert dq["source_coverage_deltas"]["official_mcp"]["previous"] == 20
+    assert dq["source_coverage_deltas"]["official_mcp"]["current"] == 1
+    assert dq["source_coverage_deltas"]["official_mcp"]["delta"] == -19
+    assert any(w.startswith("official_mcp:") for w in dq["source_regression_warnings"])
+    assert any(w.startswith("glama:") for w in dq["source_regression_warnings"])
+
 
 
 
