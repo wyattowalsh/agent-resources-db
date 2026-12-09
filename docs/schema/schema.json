@@ -545,33 +545,6 @@
       ],
       "indexes": [
         {
-          "name": "ix_gold_agent_repo_mart_full_name",
-          "def": "CREATE INDEX ix_gold_agent_repo_mart_full_name ON gold_agent_repo_mart (full_name)",
-          "table": "gold_agent_repo_mart",
-          "columns": [
-            "full_name"
-          ],
-          "comment": ""
-        },
-        {
-          "name": "ix_gold_agent_repo_mart_registry_source_count",
-          "def": "CREATE INDEX ix_gold_agent_repo_mart_registry_source_count ON gold_agent_repo_mart (registry_source_count)",
-          "table": "gold_agent_repo_mart",
-          "columns": [
-            "registry_source_count"
-          ],
-          "comment": ""
-        },
-        {
-          "name": "ix_gold_agent_repo_mart_primary_category",
-          "def": "CREATE INDEX ix_gold_agent_repo_mart_primary_category ON gold_agent_repo_mart (primary_category)",
-          "table": "gold_agent_repo_mart",
-          "columns": [
-            "primary_category"
-          ],
-          "comment": ""
-        },
-        {
           "name": "ix_gold_agent_repo_mart_has_official_listing",
           "def": "CREATE INDEX ix_gold_agent_repo_mart_has_official_listing ON gold_agent_repo_mart (has_official_listing)",
           "table": "gold_agent_repo_mart",
@@ -599,6 +572,24 @@
           "comment": ""
         },
         {
+          "name": "ix_gold_agent_repo_mart_registry_source_count",
+          "def": "CREATE INDEX ix_gold_agent_repo_mart_registry_source_count ON gold_agent_repo_mart (registry_source_count)",
+          "table": "gold_agent_repo_mart",
+          "columns": [
+            "registry_source_count"
+          ],
+          "comment": ""
+        },
+        {
+          "name": "ix_gold_agent_repo_mart_primary_category",
+          "def": "CREATE INDEX ix_gold_agent_repo_mart_primary_category ON gold_agent_repo_mart (primary_category)",
+          "table": "gold_agent_repo_mart",
+          "columns": [
+            "primary_category"
+          ],
+          "comment": ""
+        },
+        {
           "name": "ix_gold_agent_repo_mart_is_active_90d",
           "def": "CREATE INDEX ix_gold_agent_repo_mart_is_active_90d ON gold_agent_repo_mart (is_active_90d)",
           "table": "gold_agent_repo_mart",
@@ -614,6 +605,15 @@
           "columns": [
             "primary_category",
             "ecosystem_score"
+          ],
+          "comment": ""
+        },
+        {
+          "name": "ix_gold_agent_repo_mart_full_name",
+          "def": "CREATE INDEX ix_gold_agent_repo_mart_full_name ON gold_agent_repo_mart (full_name)",
+          "table": "gold_agent_repo_mart",
+          "columns": [
+            "full_name"
           ],
           "comment": ""
         }
@@ -1089,11 +1089,21 @@
       ],
       "indexes": [
         {
-          "name": "ix_silver_registry_listing_name",
-          "def": "CREATE INDEX ix_silver_registry_listing_name ON silver_registry_listing (name)",
+          "name": "ix_silver_registry_listing_listing_type",
+          "def": "CREATE INDEX ix_silver_registry_listing_listing_type ON silver_registry_listing (listing_type)",
           "table": "silver_registry_listing",
           "columns": [
-            "name"
+            "listing_type"
+          ],
+          "comment": ""
+        },
+        {
+          "name": "ix_reg_src_repo",
+          "def": "CREATE INDEX ix_reg_src_repo ON silver_registry_listing (source, github_full_name_lower)",
+          "table": "silver_registry_listing",
+          "columns": [
+            "source",
+            "github_full_name_lower"
           ],
           "comment": ""
         },
@@ -1116,21 +1126,11 @@
           "comment": ""
         },
         {
-          "name": "ix_silver_registry_listing_listing_type",
-          "def": "CREATE INDEX ix_silver_registry_listing_listing_type ON silver_registry_listing (listing_type)",
+          "name": "ix_silver_registry_listing_name",
+          "def": "CREATE INDEX ix_silver_registry_listing_name ON silver_registry_listing (name)",
           "table": "silver_registry_listing",
           "columns": [
-            "listing_type"
-          ],
-          "comment": ""
-        },
-        {
-          "name": "ix_reg_src_repo",
-          "def": "CREATE INDEX ix_reg_src_repo ON silver_registry_listing (source, github_full_name_lower)",
-          "table": "silver_registry_listing",
-          "columns": [
-            "source",
-            "github_full_name_lower"
+            "name"
           ],
           "comment": ""
         },
@@ -1297,11 +1297,11 @@
       ],
       "indexes": [
         {
-          "name": "ix_silver_repo_full_name_lower",
-          "def": "CREATE UNIQUE INDEX ix_silver_repo_full_name_lower ON silver_repo (full_name_lower)",
+          "name": "ix_silver_repo_stars",
+          "def": "CREATE INDEX ix_silver_repo_stars ON silver_repo (stars)",
           "table": "silver_repo",
           "columns": [
-            "full_name_lower"
+            "stars"
           ],
           "comment": ""
         },
@@ -1315,11 +1315,11 @@
           "comment": ""
         },
         {
-          "name": "ix_silver_repo_stars",
-          "def": "CREATE INDEX ix_silver_repo_stars ON silver_repo (stars)",
+          "name": "ix_silver_repo_full_name_lower",
+          "def": "CREATE UNIQUE INDEX ix_silver_repo_full_name_lower ON silver_repo (full_name_lower)",
           "table": "silver_repo",
           "columns": [
-            "stars"
+            "full_name_lower"
           ],
           "comment": ""
         },

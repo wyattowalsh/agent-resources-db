@@ -1,75 +1,117 @@
-# agent-resources-db
+<p align="center">
+  <img src="assets/readme-hero.svg" alt="agent-resources-db — AI Agent Resources Medallion Lakehouse" width="100%" />
+</p>
 
-Automated, extensible **Medallion Lakehouse** pipeline (Bronze → Silver → Gold) that discovers, prunes, merges, classifies, and publishes a continuously updated SQLite + Parquet catalog of **AI Agent GitHub repositories, MCP servers, skills, and plugins** as a **first-class Kaggle Notebook linked to GitHub** with an **auto-published daily Kaggle Dataset**.
+<p align="center">
+  <strong>One clean, daily-updated SQLite &amp; Parquet dataset indexing the AI Agent ecosystem</strong><br />
+  GitHub repositories · MCP servers · reusable <code>SKILL.md</code> skills · coding-agent plugins · 7-day momentum snapshots.
+</p>
 
-## Architecture (`v0.3.0`)
+<p align="center">
+  <a href="#use-the-data-in-30-seconds">Quickstart</a> &middot;
+  <a href="#whats-inside-the-dataset">Dataset Files</a> &middot;
+  <a href="#architecture--interactive-erds">Architecture &amp; ERDs</a> &middot;
+  <a href="#run-or-extend-locally">CLI &amp; Plugins</a> &middot;
+  <a href="#attribution--licensing">Attribution</a>
+</p>
 
-- **Styled 4-cell Kaggle Notebook (`kaggle/agent-resources-pipeline.ipynb`):** Renders a self-contained HTML hero header, install/run status banners, and an interactive 7-panel Medallion verification dashboard (live-filterable Top-50 leaderboard, DQ gate strip, inline SVG ecosystem sparkline, artifacts/SHA-256 table, source coverage, and momentum movers). Installs the `uv`-managed `agent-resources-db` package directly from GitHub, seeds the incremental SQLite DB from `/kaggle/input/` (or `kagglehub`) with `PRAGMA quick_check` + `0o644` permissions, runs `run_pipeline(PipelineConfig(...))`, validates all exports with Pandera, and automatically publishes a new version of `wyattowalsh/agent-resources-db` via `kagglehub.dataset_upload()` (DQ-gated via `publish_only_if_dq_passed=True`, logging a standalone `publish_receipt.json`).
-- **Exported Kaggle Dataset Artifacts:**
-  - `agent_resources_medallion.db` — sealed (`DELETE` journal mode, `VACUUM`ed) SQLite database with 11 Medallion tables and **9 analytical SQL views** (`v_top_agent_repos`, `v_trending_repos`, `v_category_summary`, `v_source_coverage`, `v_glama_attribution`, `v_repos_with_readmes`, `v_pipeline_health`, `v_daily_ecosystem_trend`, `v_repo_momentum`).
-  - `gold_agent_repo_mart.parquet` & `.csv` — 1 row per active non-fork AI-agent repo with Bayesian-damped star velocity, winsorized 7-factor `ecosystem_score`, and nullable trailing 7-day momentum (`momentum_window_days`, `stars_delta_7d`, `downloads_delta_7d`, `rank_delta_7d`, `is_new_7d`).
-  - `gold_registry_listings_mart.parquet` — listing-level monorepo-aware mart across all external MCP/skill/plugin directories joined with parent repo metrics.
-  - `gold_daily_repo_snapshots.parquet` & `gold_daily_ecosystem_snapshots.parquet` — idempotent UTC daily time-series snapshots for longitudinal growth and rank tracking.
-  - `chartdb_schema.json`, `tbls_schema.json`, & `schema.dbml` — auto-generated ChartDB SQLite JSON, `tbls` / Liam ERD JSON, and DBML 2.0 (`Project`, Bronze/Silver/Gold `TableGroup`s, `indexes`, SQLModel `Note`s, and physical + logical lineage `Ref`s), committed in `docs/schema/` (CI drift-checked via `scripts/export_schema_docs.py` + `.tbls.yml`) and rendered interactively inside the Kaggle notebook dashboard.
-  - `gold_registry_gap_mart.parquet`, `gold_topic_governance_mart.parquet`, `silver_repo_readmes.parquet`, `gold_manifest.json`, and `dataset-metadata.json`.
-- **High-Performance HTTP/2 + `ETag`/`304` Caching + AIMD Backoffs:** `httpx[http2]` paired with a live `asyncio.Condition` **AIMD `AdaptiveRateController`** and conditional `If-None-Match` (`304 Not Modified`) caching on GitHub Core backfills and READMEs (0 Core quota burned on unchanged resources).
-- **Tiered Fetching (Fast → Stealth):**
-  1. **Tier 1 (`httpx[http2]`):** Official MCP Registry (`/v0.1/servers`), Glama.ai (`/v1/servers`), PulseMCP (credential-free via daily CC BY 4.0 `BIFF-AI/mcptoplist` Parquet), `skills.sh/api/search`, and GitHub REST/Raw APIs.
-  2. **Tier 2 (`curl_cffi`):** Browser TLS/HTTP2 impersonation (`impersonate="chrome"`) for `mcp.so` sitemap/HTML.
-  3. **Tier 3 (Optional `crawlee[playwright]` + `camoufox`):** Anti-detect Firefox fallback (`ENABLE_CAMOUFOX_FALLBACK=1`).
+## Use the Data in 30 Seconds
 
-## Extending with New Data Sources, Metrics, or Taxonomy Rules
+Download the latest daily snapshot from Kaggle (`agent-resources-db`) or attach the dataset directly in a Kaggle Notebook:
 
-The package exposes declarative plugin registries in `agent_resources.plugins` (and auto-discovers third-party packages via the `agent_resources.plugins` Python entry-point group) so new sources, Gold scoring metrics, and taxonomy categories require **zero edits** to core pipeline files:
+```python
+import polars as pl
+
+# Top active MCP servers & AI agent repos ranked by 7-factor ecosystem score
+df = pl.read_parquet("gold_agent_repo_mart.parquet")
+print(
+    df.filter(pl.col("is_active_90d"))
+      .select(["full_name", "primary_category", "stars", "stars_delta_7d", "registry_source_count", "ecosystem_score"])
+      .head(20)
+)
+```
+
+Or query the sealed SQLite database directly with 9 built-in analytical views:
+
+```sql
+-- Fastest-growing repositories over the trailing 7-day snapshot window
+SELECT full_name, primary_category, stars, stars_delta, rank_delta
+FROM v_repo_momentum
+LIMIT 20;
+```
+
+## What's Inside the Dataset
+
+Every daily run passes Pandera schema validation, zero-duplicate/zero-FK-violation gates, and Glama attribution checks before publishing:
+
+| File | Format | What It Contains |
+| :--- | :--- | :--- |
+| `gold_agent_repo_mart.parquet` (`.csv`) | Parquet / CSV | 1 row per active non-fork AI-agent repo: 7-factor `ecosystem_score`, multi-label category, velocity, and 7-day momentum deltas |
+| `gold_registry_listings_mart.parquet` | Parquet | Monorepo-aware listing catalog across all external MCP, skill, and plugin directories joined with parent repo metrics |
+| `gold_daily_repo_snapshots.parquet` | Parquet | Idempotent UTC daily per-repo time-series snapshots for longitudinal star, download, and rank tracking |
+| `gold_daily_ecosystem_snapshots.parquet` | Parquet | Daily macro ecosystem rollups (total repos, active 90d share, total stars, listings, backfill gap) |
+| `silver_repo_readmes.parquet` | Parquet | Cached repository `README.md` text (capped at 150 KB/repo) for RAG, search, and LLM classification |
+| `agent_resources_medallion.db` | SQLite | Sealed (`DELETE` journal, `VACUUM`ed) database with 11 Medallion tables and 9 analytical SQL views |
+| `schema.dbml` · `chartdb_schema.json` · `tbls_schema.json` | DBML / JSON | Zero-drift schema definitions for dbdiagram.io, ChartDB, `tbls`, and Liam ERD |
+
+**9 Indexed Sources:** GitHub (4-stage pruned topics + Core API backfill), Official MCP Registry, [Glama](https://glama.ai), PulseMCP (credential-free via daily CC BY 4.0 [mcptoplist.com](https://mcptoplist.com) Parquet), `skills.sh`, `mcp.so`, Anthropic Official (`claude-plugins-official` & `skills`), OpenAI Official (`plugins` & legacy `skills`), and `sickn33/agentic-awesome-skills`.
+
+## Architecture & Interactive ERDs
+
+<p align="center">
+  <img src="assets/medallion-architecture.svg" alt="Bronze, Silver, Gold Medallion Pipeline and Zero-Drift Schema Exports" width="100%" />
+</p>
+
+All schema diagrams are generated deterministically from SQLite + SQLModel docstrings (`scripts/export_schema_docs.py`) and drift-checked in CI:
+
+| Tool | Artifact | How to Open / Use |
+| :--- | :--- | :--- |
+| **[Liam ERD](https://github.com/liam-hq/liam)** | [`docs/schema/schema.json`](docs/schema/schema.json) | Build an interactive React Flow ERD from `tbls` JSON (`@liam-hq/cli erd build --format tbls --input docs/schema/schema.json`) |
+| **[ChartDB](https://github.com/chartdb/chartdb)** | [`docs/schema/chartdb_schema.json`](docs/schema/chartdb_schema.json) | Import into [app.chartdb.io](https://app.chartdb.io) or self-host via `docker run -p 8080:80 ghcr.io/chartdb/chartdb:latest` |
+| **DBML 2.0** | [`docs/schema/schema.dbml`](docs/schema/schema.dbml) | Paste into [dbdiagram.io](https://dbdiagram.io/d) or ChartDB (includes Bronze/Silver/Gold `TableGroup`s, `indexes`, and `Note`s) |
+| **[`tbls`](https://github.com/k1LoW/tbls)** | [`.tbls.yml`](.tbls.yml) + [`docs/schema/schema.json`](docs/schema/schema.json) | Run `tbls doc json://docs/schema/schema.json` or `tbls lint json://docs/schema/schema.json` |
+
+## Run or Extend Locally
+
+Requires Python 3.11+ and [`uv`](https://docs.astral.sh/uv/):
+
+```bash
+uv sync --python 3.12 --group dev
+uv run agent-resources --list-plugins
+uv run agent-resources --dry-run --only-sources official_mcp,pulsemcp,skills_sh
+uv run agent-resources --export-schema
+```
+
+Add new data sources, Gold scoring metrics, or taxonomy rules without editing core pipeline files via `agent_resources.plugins` (or third-party `agent_resources.plugins` entry points):
 
 ```python
 import numpy as np
 import polars as pl
-from agent_resources import MetricSpec, SourceSpec, register_metric, register_source
-
-@register_source(
-    SourceSpec(
-        name="my_directory",
-        label="Custom MCP Directory",
-        group="custom",
-        description="Ingests MCP server listings into SilverRegistryListing.",
-    )
-)
-def ingest_my_directory(*, ttl_hours: float = 24.0, force_refetch: bool = False) -> None:
-    ...  # upsert into BronzeSourcePayload & SilverRegistryListing
+from agent_resources import MetricSpec, register_metric
 
 @register_metric(
     MetricSpec(
         name="issue_health",
-        weight=0.05,  # all positive weights auto-normalize to 1.0
+        weight=0.05,  # positive weights auto-normalize to 1.0
         output_column="issue_health_score",
-        description="Custom maintenance signal materialized in Gold Parquet/CSV.",
+        description="Maintenance ratio materialized in Gold Parquet/CSV.",
     )
 )
 def metric_issue_health(df: pl.DataFrame, ctx: dict[str, np.ndarray]) -> np.ndarray:
     return np.clip(1.0 - df["open_issues"].to_numpy() / np.maximum(ctx["stars"], 1.0), 0.0, 1.0)
 ```
 
-## Secrets Configuration (Kaggle Add-ons → Secrets)
+<details>
+<summary><strong>Kaggle Notebook Secrets, Quality Gates &amp; Takumi Visuals</strong></summary>
 
-- **Required:** `GITHUB_TOKEN` (public read-only PAT: 30 req/min Search, 5,000 req/hr Core) and `GLAMA_API_KEY` (from `glama.ai`).
-- **Auto-Publish Kaggle Dataset:** `KAGGLE_API_TOKEN` (or `KAGGLE_USERNAME` + `KAGGLE_KEY`).
-- **Zero-Secret Sources:** Official MCP Registry, PulseMCP (via [mcptoplist.com](https://mcptoplist.com) CC BY 4.0 Hugging Face Parquet), `skills.sh`, `mcp.so`, Anthropic, OpenAI, and `sickn33` catalogs.
+- **Kaggle Secrets (`Add-ons → Secrets`):** `GITHUB_TOKEN` (public read-only PAT) and `GLAMA_API_KEY` (required); `KAGGLE_API_TOKEN` or `KAGGLE_USERNAME` + `KAGGLE_KEY` (auto-publish). Official MCP Registry, PulseMCP (`mcptoplist.com`), `skills.sh`, `mcp.so`, and GitHub catalog repos require zero secrets.
+- **Local Verification:** `uv run ruff check src/ tests/ scripts/`, `uv run ty check src/`, and `uv run pytest -q` (enforces `>= 90%` branch+line coverage).
+- **Takumi README &amp; Social Cards:** HTML templates and renderer live in [`scripts/takumi/`](scripts/takumi/) (`hero-banner.html`, `render.ts`) for re-rendering raster PNG/OG cards with [Takumi](https://github.com/kane50613/takumi).
 
-## CLI & Local Development (`uv` + `ty` + `ruff` + `pytest` + CI)
-
-```bash
-uv sync --python 3.12 --group dev
-uv run ruff check src/ tests/ scripts/
-uv run ty check src/
-uv run pytest -q                          # enforces >= 90% branch+line coverage
-uv run agent-resources --list-plugins
-uv run agent-resources --dry-run --only-sources official_mcp,pulsemcp,skills_sh
-uv run agent-resources --export-chartdb   # writes chartdb_schema.json + schema.dbml
-```
+</details>
 
 ## Attribution & Licensing
 
-- Pipeline code is released under the **MIT License**.
-- MCP directory data includes records from [Glama](https://glama.ai). Any public view displaying Glama records must credit Glama and link each record to its `glama_url` (preserved in `silver_registry_listing.canonical_url` and `gold_agent_repo_mart.glama_urls`).
-- PulseMCP directory membership is sourced from the daily [MCP Ecosystem Dataset](https://huggingface.co/datasets/BIFF-AI/mcptoplist) by [mcptoplist.com](https://mcptoplist.com) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
+- **Code:** Released under the [MIT License](LICENSE).
+- **Glama:** MCP directory data includes records from [Glama](https://glama.ai). Public views displaying Glama records must credit Glama and link each record to its canonical `glama_url` (preserved in `silver_registry_listing.canonical_url` and `gold_agent_repo_mart.glama_urls`).
+- **PulseMCP via mcptoplist.com:** PulseMCP directory membership is sourced from the daily [MCP Ecosystem Dataset](https://huggingface.co/datasets/BIFF-AI/mcptoplist) by [mcptoplist.com](https://mcptoplist.com) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).

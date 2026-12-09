@@ -2,7 +2,15 @@
 from __future__ import annotations
 
 from ._version import __version__
-from .models import DataQualityReport, PipelineConfig
+from .chartdb import (
+    export_chartdb_artifacts,
+    export_schema_artifacts,
+    generate_dbml,
+    introspect_sqlite_for_chartdb,
+    introspect_sqlite_for_tbls,
+)
+from .display import render_dashboard_html
+from .models import DataQualityReport, PipelineConfig, PublishReceipt
 from .pipeline import run_pipeline
 from .plugins import (
     METRIC_REGISTRY,
@@ -27,7 +35,14 @@ __all__ = [
     "__version__",
     "DataQualityReport",
     "PipelineConfig",
+    "PublishReceipt",
     "run_pipeline",
+    "export_schema_artifacts",
+    "export_chartdb_artifacts",
+    "introspect_sqlite_for_chartdb",
+    "introspect_sqlite_for_tbls",
+    "generate_dbml",
+    "render_dashboard_html",
     "METRIC_REGISTRY",
     "SOURCE_REGISTRY",
     "TAXONOMY_REGISTRY",

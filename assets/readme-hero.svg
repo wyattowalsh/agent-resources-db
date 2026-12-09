@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="400" viewBox="0 0 1280 400" role="img" aria-label="agent-resources-db — AI Agent Resources Medallion Lakehouse">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#090d16"/>
+      <stop offset="52%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#0d3b3e"/>
+    </linearGradient>
+    <radialGradient id="glowTeal" cx="84%" cy="22%" r="42%">
+      <stop offset="0%" stop-color="#14b8a6" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#14b8a6" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowIndigo" cx="14%" cy="88%" r="36%">
+      <stop offset="0%" stop-color="#6366f1" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#6366f1" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="accentBar" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#14b8a6"/>
+      <stop offset="50%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#818cf8"/>
+    </linearGradient>
+    <pattern id="dotGrid" width="28" height="28" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#94a3b8" fill-opacity="0.16"/>
+    </pattern>
+  </defs>
+
+  <!-- Canvas -->
+  <rect width="1280" height="400" rx="20" fill="url(#bg)"/>
+  <rect width="1280" height="400" rx="20" fill="url(#dotGrid)"/>
+  <rect width="1280" height="400" rx="20" fill="url(#glowTeal)"/>
+  <rect width="1280" height="400" rx="20" fill="url(#glowIndigo)"/>
+  <rect x="1" y="1" width="1278" height="398" rx="19" fill="none" stroke="#334155" stroke-opacity="0.65" stroke-width="1.5"/>
+  <rect x="0" y="0" width="1280" height="4" rx="2" fill="url(#accentBar)"/>
+
+  <!-- Top Pills -->
+  <g font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="600">
+    <rect x="56" y="42" width="166" height="30" rx="15" fill="#14b8a6" fill-opacity="0.16" stroke="#2dd4bf" stroke-opacity="0.45"/>
+    <text x="139" y="61" text-anchor="middle" fill="#99f6e4">v0.3.0 · Schema 3.0.0</text>
+
+    <rect x="234" y="42" width="188" height="30" rx="15" fill="#38bdf8" fill-opacity="0.14" stroke="#7dd3fc" stroke-opacity="0.38"/>
+    <text x="328" y="61" text-anchor="middle" fill="#bae6fd">SQLite + Polars Parquet</text>
+
+    <rect x="434" y="42" width="176" height="30" rx="15" fill="#818cf8" fill-opacity="0.16" stroke="#a5b4fc" stroke-opacity="0.4"/>
+    <text x="522" y="61" text-anchor="middle" fill="#e0e7ff">Daily Kaggle Dataset</text>
+
+    <rect x="622" y="42" width="218" height="30" rx="15" fill="#f59e0b" fill-opacity="0.14" stroke="#fcd34d" stroke-opacity="0.38"/>
+    <text x="731" y="61" text-anchor="middle" fill="#fef08a">DBML · ChartDB · tbls · Liam</text>
+  </g>
+
+  <!-- Title & Subtitle -->
+  <text x="56" y="138" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="54" font-weight="800" letter-spacing="-1.5" fill="#ffffff">
+    agent-resources-db
+  </text>
+  <text x="56" y="182" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="22" font-weight="500" fill="#cbd5e1">
+    Daily-updated Medallion Lakehouse for AI Agent repos, MCP servers, skills &amp; plugins.
+  </text>
+  <text x="56" y="214" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="16" font-weight="400" fill="#94a3b8">
+    9 pluggable registries · 4-stage topic pruning · 7-day momentum snapshots · Pandera DQ gates
+  </text>
+
+  <!-- Stat Cards Row -->
+  <g font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif">
+    <!-- Card 1 -->
+    <rect x="56" y="256" width="272" height="96" rx="14" fill="#0f172a" fill-opacity="0.78" stroke="#1e293b" stroke-width="1.5"/>
+    <rect x="56" y="256" width="272" height="3" rx="1.5" fill="#14b8a6"/>
+    <text x="76" y="286" font-size="12" font-weight="700" letter-spacing="0.8" fill="#5eead4">SOURCES INDEXED</text>
+    <text x="76" y="320" font-size="28" font-weight="800" fill="#ffffff">9 Directories</text>
+    <text x="76" y="340" font-size="12" fill="#94a3b8">GitHub, Official MCP, Glama, PulseMCP, skills.sh…</text>
+
+    <!-- Card 2 -->
+    <rect x="348" y="256" width="272" height="96" rx="14" fill="#0f172a" fill-opacity="0.78" stroke="#1e293b" stroke-width="1.5"/>
+    <rect x="348" y="256" width="272" height="3" rx="1.5" fill="#38bdf8"/>
+    <text x="368" y="286" font-size="12" font-weight="700" letter-spacing="0.8" fill="#7dd3fc">MEDALLION SCHEMA</text>
+    <text x="368" y="320" font-size="28" font-weight="800" fill="#ffffff">11 Tables · 9 Views</text>
+    <text x="368" y="340" font-size="12" fill="#94a3b8">Bronze / Silver / Gold + 7d momentum SQL views</text>
+
+    <!-- Card 3 -->
+    <rect x="640" y="256" width="272" height="96" rx="14" fill="#0f172a" fill-opacity="0.78" stroke="#1e293b" stroke-width="1.5"/>
+    <rect x="640" y="256" width="272" height="3" rx="1.5" fill="#818cf8"/>
+    <text x="660" y="286" font-size="12" font-weight="700" letter-spacing="0.8" fill="#c7d2fe">SCHEMA &amp; ERDS</text>
+    <text x="660" y="320" font-size="28" font-weight="800" fill="#ffffff">Zero-Drift Exports</text>
+    <text x="660" y="340" font-size="12" fill="#94a3b8">DBML 2.0 · ChartDB JSON · tbls · Live Liam ERD</text>
+
+    <!-- Card 4 -->
+    <rect x="932" y="256" width="292" height="96" rx="14" fill="#0f172a" fill-opacity="0.78" stroke="#1e293b" stroke-width="1.5"/>
+    <rect x="932" y="256" width="292" height="3" rx="1.5" fill="#f59e0b"/>
+    <text x="952" y="286" font-size="12" font-weight="700" letter-spacing="0.8" fill="#fde68a">QUALITY GATES</text>
+    <text x="952" y="320" font-size="28" font-weight="800" fill="#ffffff">Pandera + 93% Cov</text>
+    <text x="952" y="340" font-size="12" fill="#94a3b8">0 dupes · 0 FK leaks · DQ-gated Kaggle publish</text>
+  </g>
+</svg>
