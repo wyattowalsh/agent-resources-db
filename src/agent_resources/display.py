@@ -217,10 +217,23 @@ def render_dashboard_html(
     wdir = work_dir or WORK_DIR
     dpath = db_path or DB_PATH
     uid = f"ardb_{uuid.uuid4().hex[:8]}"
-    manifest: dict[str, Any] = json.loads((wdir / "gold_manifest.json").read_text(encoding="utf-8"))
-    dq = manifest.get("data_quality", {})
+    manifest_path = wdir / "gold_manifest.json"
     receipt_path = wdir / "publish_receipt.json"
     receipt = json.loads(receipt_path.read_text(encoding="utf-8")) if receipt_path.exists() else None
+    if not manifest_path.exists() or gold_df.height == 0:
+        reason = str(receipt.get("reason") or "empty_gold_mart") if receipt else "no_gold_manifest"
+        return (
+            "<div style=\"font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;"
+            'background:#fffbeb;border:1px solid #fde68a;border-radius:12px;padding:18px 20px;color:#92400e;">'
+            '<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">'
+            '<h3 style="margin:0;font-size:16px;font-weight:700;">No Gold Repositories Materialized</h3>'
+            f'{_pill(reason.upper(), "#fef3c7", "#92400e")}</div>'
+            '<p style="margin:8px 0 0 0;font-size:13px;line-height:1.5;">'
+            "The pipeline completed with 0 active non-fork repositories (or no <code>gold_manifest.json</code>). "
+            "Check upstream API credentials/rate limits and stage warnings above before re-running.</p></div>"
+        )
+    manifest: dict[str, Any] = json.loads(manifest_path.read_text(encoding="utf-8"))
+    dq = manifest.get("data_quality", {})
 
     with sqlite3.connect(dpath) as conn:
         cat_rows = conn.execute(

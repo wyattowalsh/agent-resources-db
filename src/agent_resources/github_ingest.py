@@ -458,7 +458,7 @@ def run_backfill_and_readmes(
             to_backfill.extend(f for f in stale_targets if f not in seen_bf)
 
         known_topics = set(session.exec(select(SilverTopic.name)).all())
-        ok_n, not_mod_n, skip_n = 0, 0, 0
+        ok_n, not_mod_n, skip_n, err_n = 0, 0, 0, 0
         max_conc = 6 if core_delay <= 0.3 else 2
         ctrl = AdaptiveRateController(max_concurrency=max_conc, base_delay_s=core_delay / max_conc)
 
@@ -505,7 +505,11 @@ def run_backfill_and_readmes(
             elif isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (404, 410, 451):
                 session.merge(BronzeFetchLog(cache_key=ckey, source="github", endpoint="/repos/{owner}/{repo}", http_status=exc.response.status_code, item_count=0))
                 skip_n += 1
+            elif exc is not None:
+                err_n += 1
         session.commit()
+        if err_n:
+            logger.warning(f"Backfill encountered {err_n} transient/unexpected fetch error(s); will retry on next run.")
 
         MAX_README_CHARS = 150_000
         top_repos = sorted(
@@ -534,7 +538,7 @@ def run_backfill_and_readmes(
         rm_results = run_async(
             async_http2_map(rm_targets, "https://api.github.com", GH_HEADERS, _fetch_readme, ctrl, desc="Caching top READMEs (HTTP/2)")
         )
-        rm_ok, rm_not_mod, rm_skip = 0, 0, 0
+        rm_ok, rm_not_mod, rm_skip, rm_err = 0, 0, 0, 0
         for (repo_id, _full_name), payload, exc in rm_results:
             ckey = f"gh:readme:{repo_id}"
             if exc is None and isinstance(payload, tuple):
@@ -574,9 +578,13 @@ def run_backfill_and_readmes(
             elif isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (404, 410, 451):
                 session.merge(BronzeFetchLog(cache_key=ckey, source="github", endpoint="/repos/{owner}/{repo}/readme", http_status=exc.response.status_code, item_count=0))
                 rm_skip += 1
+            elif exc is not None:
+                rm_err += 1
         session.commit()
+        if rm_err:
+            logger.warning(f"README fetch encountered {rm_err} transient/unexpected error(s); will retry on next run.")
 
     logger.success(
-        f"Backfill: +{ok_n} repos ({not_mod_n} 304s, {skip_n} 404s) | "
-        f"READMEs: +{rm_ok} cached ({rm_not_mod} 304s, {rm_skip} missing)"
+        f"Backfill: +{ok_n} repos ({not_mod_n} 304s, {skip_n} 404s, {err_n} errs) | "
+        f"READMEs: +{rm_ok} cached ({rm_not_mod} 304s, {rm_skip} missing, {rm_err} errs)"
     )

@@ -151,9 +151,10 @@ def introspect_sqlite_for_chartdb(db_path: Path | None = None, *, include_intern
                     }
                 )
 
-            for _fid, _seq, ref_table, from_col, to_col, on_upd, on_del, _match in conn.execute(
-                f'PRAGMA foreign_key_list("{tname}")'
-            ).fetchall():
+            for _fid, _seq, ref_table, from_col, to_col, on_upd, on_del, _match in sorted(
+                conn.execute(f'PRAGMA foreign_key_list("{tname}")').fetchall(),
+                key=lambda r: (str(r[2]), str(r[3]), str(r[4])),
+            ):
                 fk_info.append(
                     {
                         "schema": "",
@@ -167,10 +168,14 @@ def introspect_sqlite_for_chartdb(db_path: Path | None = None, *, include_intern
                     }
                 )
 
-            for _iseq, idx_name, is_unique, _origin, _partial in conn.execute(
-                f'PRAGMA index_list("{tname}")'
-            ).fetchall():
-                idx_cols = conn.execute(f'PRAGMA index_info("{idx_name}")').fetchall()
+            for _iseq, idx_name, is_unique, _origin, _partial in sorted(
+                conn.execute(f'PRAGMA index_list("{tname}")').fetchall(),
+                key=lambda r: str(r[1]),
+            ):
+                idx_cols = sorted(
+                    conn.execute(f'PRAGMA index_info("{idx_name}")').fetchall(),
+                    key=lambda r: int(r[0]),
+                )
                 for seqno, _cid, col_name in idx_cols:
                     if col_name is None:
                         continue
@@ -258,9 +263,10 @@ def introspect_sqlite_for_tbls(db_path: Path | None = None, *, include_internal:
                 )
 
             idx_list: list[dict[str, Any]] = []
-            for _iseq, idx_name, is_unique, origin, _partial in conn.execute(
-                f'PRAGMA index_list("{tname}")'
-            ).fetchall():
+            for _iseq, idx_name, is_unique, origin, _partial in sorted(
+                conn.execute(f'PRAGMA index_list("{tname}")').fetchall(),
+                key=lambda r: str(r[1]),
+            ):
                 iname = str(idx_name)
                 icols = [
                     str(r[2])
@@ -286,9 +292,10 @@ def introspect_sqlite_for_tbls(db_path: Path | None = None, *, include_internal:
                         }
                     )
 
-            for _fid, _seq, ref_table, from_col, to_col, on_upd, on_del, _match in conn.execute(
-                f'PRAGMA foreign_key_list("{tname}")'
-            ).fetchall():
+            for _fid, _seq, ref_table, from_col, to_col, on_upd, on_del, _match in sorted(
+                conn.execute(f'PRAGMA foreign_key_list("{tname}")').fetchall(),
+                key=lambda r: (str(r[2]), str(r[3]), str(r[4])),
+            ):
                 ref_t, f_col, t_col = str(ref_table), str(from_col), str(to_col)
                 fk_name = f"fk_{tname}_{f_col}_{ref_t}_{t_col}"
                 fk_def = f"FOREIGN KEY ({f_col}) REFERENCES {ref_t} ({t_col}) ON UPDATE {on_upd} ON DELETE {on_del}"

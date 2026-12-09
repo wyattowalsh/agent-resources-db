@@ -33,22 +33,22 @@
     {
       "schema": "",
       "table": "silver_repo_topic",
-      "column": "topic_name",
-      "foreign_key_name": "fk_silver_repo_topic_topic_name_silver_topic_name",
-      "reference_schema": "",
-      "reference_table": "silver_topic",
-      "reference_column": "name",
-      "fk_def": "FOREIGN KEY (topic_name) REFERENCES silver_topic(name) ON UPDATE NO ACTION ON DELETE NO ACTION"
-    },
-    {
-      "schema": "",
-      "table": "silver_repo_topic",
       "column": "repo_id",
       "foreign_key_name": "fk_silver_repo_topic_repo_id_silver_repo_id",
       "reference_schema": "",
       "reference_table": "silver_repo",
       "reference_column": "id",
       "fk_def": "FOREIGN KEY (repo_id) REFERENCES silver_repo(id) ON UPDATE NO ACTION ON DELETE NO ACTION"
+    },
+    {
+      "schema": "",
+      "table": "silver_repo_topic",
+      "column": "topic_name",
+      "foreign_key_name": "fk_silver_repo_topic_topic_name_silver_topic_name",
+      "reference_schema": "",
+      "reference_table": "silver_topic",
+      "reference_column": "name",
+      "fk_def": "FOREIGN KEY (topic_name) REFERENCES silver_topic(name) ON UPDATE NO ACTION ON DELETE NO ACTION"
     }
   ],
   "pk_info": [
@@ -2038,17 +2038,6 @@
     {
       "schema": "",
       "table": "gold_agent_repo_mart",
-      "name": "ix_gold_agent_repo_mart_has_official_listing",
-      "column": "has_official_listing",
-      "index_type": "INDEX",
-      "cardinality": 0,
-      "size": 0,
-      "unique": false,
-      "column_position": 1
-    },
-    {
-      "schema": "",
-      "table": "gold_agent_repo_mart",
       "name": "ix_gold_agent_repo_mart_ecosystem_score",
       "column": "ecosystem_score",
       "index_type": "INDEX",
@@ -2060,8 +2049,8 @@
     {
       "schema": "",
       "table": "gold_agent_repo_mart",
-      "name": "ix_gold_agent_repo_mart_stars",
-      "column": "stars",
+      "name": "ix_gold_agent_repo_mart_full_name",
+      "column": "full_name",
       "index_type": "INDEX",
       "cardinality": 0,
       "size": 0,
@@ -2071,8 +2060,19 @@
     {
       "schema": "",
       "table": "gold_agent_repo_mart",
-      "name": "ix_gold_agent_repo_mart_registry_source_count",
-      "column": "registry_source_count",
+      "name": "ix_gold_agent_repo_mart_has_official_listing",
+      "column": "has_official_listing",
+      "index_type": "INDEX",
+      "cardinality": 0,
+      "size": 0,
+      "unique": false,
+      "column_position": 1
+    },
+    {
+      "schema": "",
+      "table": "gold_agent_repo_mart",
+      "name": "ix_gold_agent_repo_mart_is_active_90d",
+      "column": "is_active_90d",
       "index_type": "INDEX",
       "cardinality": 0,
       "size": 0,
@@ -2093,8 +2093,19 @@
     {
       "schema": "",
       "table": "gold_agent_repo_mart",
-      "name": "ix_gold_agent_repo_mart_is_active_90d",
-      "column": "is_active_90d",
+      "name": "ix_gold_agent_repo_mart_registry_source_count",
+      "column": "registry_source_count",
+      "index_type": "INDEX",
+      "cardinality": 0,
+      "size": 0,
+      "unique": false,
+      "column_position": 1
+    },
+    {
+      "schema": "",
+      "table": "gold_agent_repo_mart",
+      "name": "ix_gold_agent_repo_mart_stars",
+      "column": "stars",
       "index_type": "INDEX",
       "cardinality": 0,
       "size": 0,
@@ -2122,17 +2133,6 @@
       "size": 0,
       "unique": false,
       "column_position": 2
-    },
-    {
-      "schema": "",
-      "table": "gold_agent_repo_mart",
-      "name": "ix_gold_agent_repo_mart_full_name",
-      "column": "full_name",
-      "index_type": "INDEX",
-      "cardinality": 0,
-      "size": 0,
-      "unique": false,
-      "column_position": 1
     },
     {
       "schema": "",
@@ -2203,17 +2203,6 @@
     {
       "schema": "",
       "table": "silver_registry_listing",
-      "name": "ix_silver_registry_listing_listing_type",
-      "column": "listing_type",
-      "index_type": "INDEX",
-      "cardinality": 0,
-      "size": 0,
-      "unique": false,
-      "column_position": 1
-    },
-    {
-      "schema": "",
-      "table": "silver_registry_listing",
       "name": "ix_reg_src_repo",
       "column": "source",
       "index_type": "INDEX",
@@ -2258,6 +2247,17 @@
     {
       "schema": "",
       "table": "silver_registry_listing",
+      "name": "ix_silver_registry_listing_listing_type",
+      "column": "listing_type",
+      "index_type": "INDEX",
+      "cardinality": 0,
+      "size": 0,
+      "unique": false,
+      "column_position": 1
+    },
+    {
+      "schema": "",
+      "table": "silver_registry_listing",
       "name": "ix_silver_registry_listing_name",
       "column": "name",
       "index_type": "INDEX",
@@ -2291,8 +2291,8 @@
     {
       "schema": "",
       "table": "silver_repo",
-      "name": "ix_silver_repo_stars",
-      "column": "stars",
+      "name": "ix_silver_repo_discovery_source",
+      "column": "discovery_source",
       "index_type": "INDEX",
       "cardinality": 0,
       "size": 0,
@@ -2324,8 +2324,8 @@
     {
       "schema": "",
       "table": "silver_repo",
-      "name": "ix_silver_repo_discovery_source",
-      "column": "discovery_source",
+      "name": "ix_silver_repo_stars",
+      "column": "stars",
       "index_type": "INDEX",
       "cardinality": 0,
       "size": 0,

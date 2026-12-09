@@ -287,6 +287,7 @@ def run_stage(stage_name: str, fn, stage_errors: dict[str, str], **kwargs) -> bo
 def build_gold_marts(
     run_started_at: datetime | None = None,
     stage_errors: dict[str, str] | None = None,
+    dataset_slug: str = KAGGLE_DATASET_SLUG,
 ) -> pl.DataFrame:
     ensure_work_dirs()
     started = run_started_at or utcnow()
@@ -513,7 +514,7 @@ def build_gold_marts(
     dq_report = run_data_quality_gates(gold_df)
 
     # Record run telemetry + idempotent UTC daily snapshots (per-repo & macro ecosystem)
-    stage_errs = stage_errors or {}
+    stage_errs = stage_errors if stage_errors is not None else {}
     finished = utcnow()
     approved_topics_n = sum(1 for t in topic_rows if t.get("status") == "keep")
     run_status = "success" if (dq_report["passed"] and not stage_errs) else "partial"
@@ -608,15 +609,33 @@ def build_gold_marts(
                 )
                 .sort(["is_official", "downloads", "repo_stars"], descending=True, nulls_last=True)
             )
-            validate_registry_listings_mart(listings_mart_df)
+            try:
+                validate_registry_listings_mart(listings_mart_df)
+            except Exception as exc:
+                stage_errs["validate_registry_listings_mart"] = f"{type(exc).__name__}: {exc}"
+                dq_report["passed"] = False
+                dq_report["pandera_error"] = (dq_report.get("pandera_error") or f"listings_mart: {exc}")[:500]
+                logger.error(f"Registry listings mart Pandera validation failed: {exc}")
             listings_mart_df.write_parquet(WORK_DIR / "gold_registry_listings_mart.parquet")
         if all_repo_snaps:
             repo_snaps_df = pl.DataFrame(all_repo_snaps).sort(["snapshot_date", "rank_overall"])
-            validate_daily_repo_snapshots(repo_snaps_df)
+            try:
+                validate_daily_repo_snapshots(repo_snaps_df)
+            except Exception as exc:
+                stage_errs["validate_daily_repo_snapshots"] = f"{type(exc).__name__}: {exc}"
+                dq_report["passed"] = False
+                dq_report["pandera_error"] = (dq_report.get("pandera_error") or f"daily_repo_snapshots: {exc}")[:500]
+                logger.error(f"Daily repo snapshots Pandera validation failed: {exc}")
             repo_snaps_df.write_parquet(WORK_DIR / "gold_daily_repo_snapshots.parquet")
         if all_eco_snaps:
             eco_snaps_df = pl.DataFrame(all_eco_snaps).sort("snapshot_date")
-            validate_daily_ecosystem_snapshots(eco_snaps_df)
+            try:
+                validate_daily_ecosystem_snapshots(eco_snaps_df)
+            except Exception as exc:
+                stage_errs["validate_daily_ecosystem_snapshots"] = f"{type(exc).__name__}: {exc}"
+                dq_report["passed"] = False
+                dq_report["pandera_error"] = (dq_report.get("pandera_error") or f"daily_ecosystem_snapshots: {exc}")[:500]
+                logger.error(f"Daily ecosystem snapshots Pandera validation failed: {exc}")
             eco_snaps_df.write_parquet(WORK_DIR / "gold_daily_ecosystem_snapshots.parquet")
         if topic_rows:
             topic_df = pl.DataFrame(topic_rows)
@@ -639,7 +658,7 @@ def build_gold_marts(
         # Prepare connected Kaggle Dataset metadata right in WORK_DIR with live stats & quickstart
         dataset_meta = {
             "title": "AI Agent Resources DB (GitHub + MCP + Skills Medallion)",
-            "id": KAGGLE_DATASET_SLUG,
+            "id": dataset_slug,
             "licenses": [{"name": "MIT"}],
             "subtitle": "Daily-updated Medallion SQLite + Parquet catalog of AI agent repos, MCP servers, skills, and plugins.",
             "description": (
@@ -686,7 +705,7 @@ def build_gold_marts(
         "snapshot_days_retained": len(all_eco_snaps),
         "run_id": run_id,
         "runtime": runtime_name,
-        "status": run_status,
+        "status": "success" if (dq_report["passed"] and not stage_errs) else "partial",
         "built_at": finished.isoformat(),
         "sqlite_size_mb": db_mb,
         "stage_errors": stage_errs,

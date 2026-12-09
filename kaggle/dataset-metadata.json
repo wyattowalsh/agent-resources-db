@@ -7,7 +7,7 @@
     }
   ],
   "subtitle": "Daily-updated Medallion SQLite + Parquet catalog of AI agent repos, MCP servers, skills, and plugins.",
-  "description": "Continuously refreshed Medallion (Bronze/Silver/Gold) SQLite database and Parquet marts aggregating AI agent GitHub repositories (via a 4-stage topic pruning funnel + Core API gap backfill + README cache) merged with the Official MCP Registry, Glama.ai, PulseMCP, Anthropic Official Directories, OpenAI Official Directories, skills.sh, mcp.so, and sickn33/agentic-awesome-skills. Attribution: MCP directory data includes records from Glama (https://glama.ai) with canonical glama_url links preserved per the Glama API Data License.",
+  "description": "Continuously refreshed Medallion (Bronze/Silver/Gold) SQLite database, Parquet marts, and schema artifacts (DBML, ChartDB, tbls, Liam ERD) aggregating AI agent GitHub repositories (via a 4-stage topic pruning funnel + Core API gap backfill + README cache) merged with the Official MCP Registry, Glama.ai, PulseMCP (via mcptoplist.com CC BY 4.0), Anthropic Official Directories, OpenAI Official Directories, skills.sh, mcp.so, and sickn33/agentic-awesome-skills. Attribution: MCP directory data includes records from Glama (https://glama.ai, canonical glama_url preserved) and MCP Ecosystem Dataset, mcptoplist.com (CC BY 4.0, https://mcptoplist.com).",
   "keywords": [
     "artificial intelligence",
     "github",

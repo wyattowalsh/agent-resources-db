@@ -92,22 +92,22 @@ def run_pipeline(config: PipelineConfig | None = None) -> tuple[pl.DataFrame, di
         cache_ttl_hours=cfg.backfill_ttl_hours,
     )
 
-    gold_df = build_gold_marts(run_started_at=started, stage_errors=stage_errors)
-    if cfg.publish_kaggle_dataset and gold_df.height > 0:
+    gold_df = build_gold_marts(
+        run_started_at=started,
+        stage_errors=stage_errors,
+        dataset_slug=cfg.kaggle_dataset_slug,
+    )
+    if cfg.publish_kaggle_dataset:
         import json
 
-        manifest_path = WORK_DIR / "gold_manifest.json"
-        dq_passed = False
-        if manifest_path.exists():
-            dq_passed = bool(json.loads(manifest_path.read_text(encoding="utf-8")).get("data_quality", {}).get("passed", False))
-        if cfg.publish_only_if_dq_passed and not dq_passed:
-            logger.error("Blocking Kaggle Dataset publish: Data Quality Gates failed (publish_only_if_dq_passed=True).")
-            stage_errors["publish_kaggle_dataset"] = "Blocked: Data Quality Gates failed"
+        if gold_df.height == 0:
+            logger.error("Blocking Kaggle Dataset publish: Gold mart is empty (0 active repos).")
+            stage_errors["publish_kaggle_dataset"] = "Blocked: Gold mart is empty (0 active repos)"
             write_publish_receipt(
                 {
                     "published": False,
                     "dataset_slug": cfg.kaggle_dataset_slug,
-                    "reason": "dq_gate_failed",
+                    "reason": "empty_gold_mart",
                     "version_notes": "",
                     "files_uploaded": [],
                     "dataset_url": f"https://www.kaggle.com/datasets/{cfg.kaggle_dataset_slug}",
@@ -116,14 +116,34 @@ def run_pipeline(config: PipelineConfig | None = None) -> tuple[pl.DataFrame, di
                 WORK_DIR,
             )
         else:
-            version_notes = f"v{__version__} refresh: {gold_df.height:,} Gold repos ({utcnow().strftime('%Y-%m-%d %H:%M UTC')})"
-            run_stage(
-                "publish_kaggle_dataset",
-                publish_kaggle_dataset,
-                stage_errors,
-                dataset_slug=cfg.kaggle_dataset_slug,
-                version_notes=version_notes,
-            )
+            manifest_path = WORK_DIR / "gold_manifest.json"
+            dq_passed = False
+            if manifest_path.exists():
+                dq_passed = bool(json.loads(manifest_path.read_text(encoding="utf-8")).get("data_quality", {}).get("passed", False))
+            if cfg.publish_only_if_dq_passed and not dq_passed:
+                logger.error("Blocking Kaggle Dataset publish: Data Quality Gates failed (publish_only_if_dq_passed=True).")
+                stage_errors["publish_kaggle_dataset"] = "Blocked: Data Quality Gates failed"
+                write_publish_receipt(
+                    {
+                        "published": False,
+                        "dataset_slug": cfg.kaggle_dataset_slug,
+                        "reason": "dq_gate_failed",
+                        "version_notes": "",
+                        "files_uploaded": [],
+                        "dataset_url": f"https://www.kaggle.com/datasets/{cfg.kaggle_dataset_slug}",
+                        "published_at": utcnow().isoformat(),
+                    },
+                    WORK_DIR,
+                )
+            else:
+                version_notes = f"v{__version__} refresh: {gold_df.height:,} Gold repos ({utcnow().strftime('%Y-%m-%d %H:%M UTC')})"
+                run_stage(
+                    "publish_kaggle_dataset",
+                    publish_kaggle_dataset,
+                    stage_errors,
+                    dataset_slug=cfg.kaggle_dataset_slug,
+                    version_notes=version_notes,
+                )
     if stage_errors:
         logger.warning(f"Pipeline completed with partial stage errors: {stage_errors}")
     return gold_df, stage_errors

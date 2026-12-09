@@ -69,7 +69,7 @@ class PipelineConfig(BaseModel):
     backfill_ttl_hours: float = PydanticField(default=720.0, ge=0.0, description="Cache TTL in hours for 404 skips and cached READMEs")
     official_mcp_max_pages: int | None = PydanticField(default=50, description="Max cursor pages (100/page) for Official MCP Registry; None=all")
     glama_max_pages: int | None = PydanticField(default=50, description="Max cursor pages (100/page) for Glama.ai; None=all")
-    pulsemcp_max_pages: int | None = PydanticField(default=50, description="Max PulseMCP batches (100 rows/batch) ingested from daily CC BY 4.0 BIFF-AI/mcptoplist Parquet; None=all")
+    pulsemcp_max_pages: int | None = PydanticField(default=None, description="Max PulseMCP batches (100 rows/batch) ingested from daily CC BY 4.0 BIFF-AI/mcptoplist Parquet; None=all")
     mcpso_max_urls: int = PydanticField(default=2000, ge=0, description="Maximum mcp.so sitemap server URLs to ingest")
     backfill_top_n: int = PydanticField(default=250, ge=0, description="Max registry-only GitHub gap repos to backfill via Core API")
     refresh_stale_top_n: int = PydanticField(default=100, ge=0, description="Max existing top-starred repos older than stale_repo_ttl_hours to refresh via Core API")
@@ -564,7 +564,7 @@ def parse_github_repo_url(url: str | None) -> tuple[str, str]:
         parsed = urlparse(raw)
     except Exception:
         return "", ""
-    if (parsed.netloc or "").lower().removeprefix("www.") != "github.com":
+    if (parsed.hostname or "").lower().removeprefix("www.") != "github.com":
         return "", ""
     parts = [p for p in parsed.path.strip("/").split("/") if p]
     if len(parts) < 2:
@@ -638,6 +638,7 @@ def upsert_silver_repo(session: Session, raw: dict, discovery_source: str = "git
         existing.url = raw.get("html_url") or existing.url
         existing.is_archived = bool(raw.get("archived", existing.is_archived))
         existing.is_fork = bool(raw.get("fork", existing.is_fork))
+        existing.created_at = raw.get("created_at") or existing.created_at
         existing.pushed_at = raw.get("pushed_at") or existing.pushed_at
         existing.topics_json = json.dumps(topics)
         existing.updated_at = utcnow()

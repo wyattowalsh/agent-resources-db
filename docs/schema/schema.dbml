@@ -272,7 +272,7 @@ TableGroup gold_layer [color: #059669] {
 Ref: gold_agent_repo_mart.repo_id - silver_repo.id
 Ref: gold_daily_repo_snapshot.repo_id > silver_repo.id
 Ref: silver_repo_readme.repo_id - silver_repo.id
-Ref: silver_repo_topic.topic_name > silver_topic.name
 Ref: silver_repo_topic.repo_id > silver_repo.id
+Ref: silver_repo_topic.topic_name > silver_topic.name
 Ref: silver_registry_listing.github_full_name_lower > silver_repo.full_name_lower [note: 'Logical join on canonical lowercase owner/repo (empty for non-GitHub listings)']
 Ref: silver_registry_listing.(source, external_id) - bronze_source_payload.(source, external_id) [note: 'Bronze-to-Silver lineage from immutable SHA-256 raw payload']
