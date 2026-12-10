@@ -39,9 +39,9 @@ def code_cell(title: str, body: str) -> dict:
 cells = [
     md_cell(render_hero_html(version=__version__, schema_version="3.0.0")),
     code_cell(
-        "1. Install uv-managed agent-resources-db package from GitHub",
+        "1. Install uv-managed agent-resources-db package & kaggle>=2.2.0 from GitHub",
         """
-!pip -q install uv && uv pip install --system --quiet "git+https://github.com/wyattowalsh/agent-resources-db.git"
+!pip -q install uv && uv pip install --system --quiet "kaggle>=2.2.0" "git+https://github.com/wyattowalsh/agent-resources-db.git"
 # Optional Tier-3 Crawlee + Camoufox stealth browser (uncomment only if enabling ENABLE_CAMOUFOX_FALLBACK=True):
 # !uv pip install --system --quiet "agent-resources-db[stealth] @ git+https://github.com/wyattowalsh/agent-resources-db.git" && python3 -m camoufox fetch
 """,

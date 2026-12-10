@@ -65,7 +65,7 @@ provides-extras = ["stealth"]
 [package.metadata.requires-dev]
 dev = [
     { name = "hypothesis", specifier = ">=6.120.0" },
-    { name = "kaggle", specifier = ">=1.7.0" },
+    { name = "kaggle", specifier = ">=2.2.0" },
     { name = "nbformat", specifier = ">=5.10.0" },
     { name = "pytest", specifier = ">=8.3.0" },
     { name = "pytest-cov", specifier = ">=6.0.0" },
