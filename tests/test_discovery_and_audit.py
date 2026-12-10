@@ -750,5 +750,142 @@ def test_source_coverage_regression_warnings_in_gold_manifest(
     assert any(w.startswith("glama:") for w in dq["source_regression_warnings"])
 
 
+def test_kaggle_dataset_metadata_10_of_10_usability_and_sync(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """dataset-metadata.json satisfies every Kaggle 10/10 Usability check and publish_kaggle_dataset syncs it."""
+    import json
+    import sys
+    from types import ModuleType
+
+    _bind_temp_medallion(tmp_path, monkeypatch)
+    init_and_upgrade_alembic()
+    with Session(models_mod.engine) as session:
+        session.add(
+            SilverRepo(
+                id=501,
+                full_name="acme/usability-mcp",
+                full_name_lower="acme/usability-mcp",
+                description="MCP server for usability test",
+                stars=420,
+                forks=42,
+                language="Python",
+                license_spdx="MIT",
+                created_at="2025-06-01T00:00:00Z",
+                pushed_at="2026-12-09T00:00:00Z",
+                topics_json='["mcp-server"]',
+            )
+        )
+        session.add(
+            SilverRegistryListing(
+                source="glama",
+                external_id="glama-usability",
+                listing_type="mcp_server",
+                name="usability-mcp",
+                canonical_url="https://glama.ai/mcp/reference",
+                github_full_name_lower="acme/usability-mcp",
+                is_official=True,
+            )
+        )
+        session.commit()
+
+    gold_df = build_gold_marts()
+    assert gold_df.height == 1
+
+    meta_path = tmp_path / "dataset-metadata.json"
+    cover_path = tmp_path / "dataset-cover-image.png"
+    assert meta_path.exists()
+    assert cover_path.exists() and cover_path.stat().st_size > 1000
+
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    assert 6 <= len(meta["title"]) <= 50
+    assert 20 <= len(meta["subtitle"]) <= 80
+    assert meta["licenses"] == [{"name": "MIT"}]
+    assert len(meta["keywords"]) >= 3
+    assert meta["expectedUpdateFrequency"] == "daily"
+    assert "Glama" in meta["userSpecifiedSources"] and "mcptoplist.com" in meta["userSpecifiedSources"]
+    assert meta["image"] == "dataset-cover-image.png"
+    assert "## Quickstart" in meta["description"]
+
+    resources = meta["resources"]
+    paths = [r["path"] for r in resources]
+    assert len(paths) == len(set(paths))
+    assert "gold_agent_repo_mart.csv" in paths
+    assert "gold_agent_repo_mart.parquet" in paths
+    assert "agent_resources_medallion.db" in paths
+    assert "gold_manifest.json" in paths
+    for res in resources:
+        assert (tmp_path / res["path"]).exists(), f"Missing resource file: {res['path']}"
+        assert res["description"]
+        if res["path"] == "gold_agent_repo_mart.parquet":
+            field_names = [f["name"] for f in res["schema"]["fields"]]
+            assert field_names == list(gold_df.columns)
+            assert all(f["description"] for f in res["schema"]["fields"])
+
+    # Verify publish_kaggle_dataset uploads clean data artifacts (not metadata/cover) and calls dataset_metadata_update
+    uploaded_batches: list[list[str]] = []
+    synced_calls: list[tuple[str, str]] = []
+
+    fake_hub = ModuleType("kagglehub")
+
+    def _fake_upload(_slug: str, stage_dir: str, version_notes: str = "") -> None:
+        uploaded_batches.append(sorted(p.name for p in Path(stage_dir).iterdir()))
+
+    fake_hub.dataset_upload = _fake_upload  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "kagglehub", fake_hub)
+
+    fake_kaggle_mod = ModuleType("kaggle.api.kaggle_api_extended")
+
+    class _FakeKaggleApi:
+        def authenticate(self) -> None:
+            return None
+
+        def dataset_metadata_update(self, slug: str, path: str) -> None:
+            synced_calls.append((slug, path))
+
+    fake_kaggle_mod.KaggleApi = _FakeKaggleApi  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "kaggle", ModuleType("kaggle"))
+    monkeypatch.setitem(sys.modules, "kaggle.api", ModuleType("kaggle.api"))
+    monkeypatch.setitem(sys.modules, "kaggle.api.kaggle_api_extended", fake_kaggle_mod)
+    monkeypatch.setattr(clients_mod, "get_secret", lambda names, _lbl: "tok-123" if "KAGGLE_API_TOKEN" in names else None)
+
+    receipt = clients_mod.publish_kaggle_dataset(
+        dataset_slug="wyattowalsh/agent-resources-db",
+        work_dir=tmp_path,
+    )
+    assert receipt["published"] is True
+    assert receipt["metadata_synced"] is True
+    assert "dataset-metadata.json" not in uploaded_batches[0]
+    assert "dataset-cover-image.png" not in uploaded_batches[0]
+    assert synced_calls == [("wyattowalsh/agent-resources-db", str(tmp_path))]
+
+    # Graceful degradation when KaggleApi.dataset_metadata_update calls sys.exit(1)
+    class _FailingMetaApi(_FakeKaggleApi):
+        def dataset_metadata_update(self, _slug: str, _path: str) -> None:
+            raise SystemExit(1)
+
+    fake_kaggle_mod.KaggleApi = _FailingMetaApi  # type: ignore[attr-defined]
+    receipt2 = clients_mod.publish_kaggle_dataset(
+        dataset_slug="wyattowalsh/agent-resources-db",
+        work_dir=tmp_path,
+    )
+    assert receipt2["published"] is True
+    assert receipt2["metadata_synced"] is False
+
+    # Exercise stage_cover_image repo-asset fallback and missing-asset warning path
+    import agent_resources.kaggle_meta as km_mod
+
+    monkeypatch.setattr(km_mod.importlib.resources, "files", lambda _pkg: (_ for _ in ()).throw(FileNotFoundError("no pkg")))
+    fallback_dir = tmp_path / "fallback_cover"
+    fallback_dir.mkdir()
+    assert km_mod.stage_cover_image(fallback_dir) == km_mod.KAGGLE_COVER_IMAGE_NAME
+    assert (fallback_dir / km_mod.KAGGLE_COVER_IMAGE_NAME).exists()
+
+    monkeypatch.setattr(km_mod, "KAGGLE_COVER_IMAGE_NAME", "nonexistent-cover.png")
+    assert km_mod.stage_cover_image(fallback_dir) is None
+
+
+
+
 
 

@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="560" viewBox="0 0 1120 560" role="img" aria-label="AI Agent Resources DB Kaggle Cover Image">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#070b14"/>
+      <stop offset="52%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#0d3b3e"/>
+    </linearGradient>
+    <linearGradient id="accentBar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#14b8a6"/>
+      <stop offset="50%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#818cf8"/>
+    </linearGradient>
+    <radialGradient id="glowCenter" cx="50%" cy="46%" r="48%">
+      <stop offset="0%" stop-color="#14b8a6" stop-opacity="0.22"/>
+      <stop offset="55%" stop-color="#0284c7" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#0f172a" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="dotGrid" width="28" height="28" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.2" fill="#334155" opacity="0.45"/>
+    </pattern>
+  </defs>
+
+  <!-- Canvas & subtle texture -->
+  <rect width="1120" height="560" fill="url(#bg)"/>
+  <rect width="1120" height="560" fill="url(#dotGrid)"/>
+  <rect width="1120" height="560" fill="url(#glowCenter)"/>
+  <rect width="1120" height="8" fill="url(#accentBar)"/>
+
+  <!-- Decorative flanking nodes (visible in 2:1 banner; center 560x560 stays clean for 1:1 thumbnail crop) -->
+  <g opacity="0.32" stroke="#38bdf8" stroke-width="1.5" fill="none">
+    <line x1="95" y1="150" x2="210" y2="230"/>
+    <line x1="95" y1="395" x2="210" y2="310"/>
+    <line x1="210" y1="230" x2="210" y2="310"/>
+    <line x1="1025" y1="150" x2="910" y2="230"/>
+    <line x1="1025" y1="395" x2="910" y2="310"/>
+    <line x1="910" y1="230" x2="910" y2="310"/>
+  </g>
+  <g>
+    <circle cx="95" cy="150" r="9" fill="#14b8a6" opacity="0.7"/>
+    <circle cx="210" cy="230" r="6" fill="#38bdf8" opacity="0.65"/>
+    <circle cx="210" cy="310" r="6" fill="#818cf8" opacity="0.65"/>
+    <circle cx="95" cy="395" r="9" fill="#f59e0b" opacity="0.7"/>
+    <circle cx="1025" cy="150" r="9" fill="#818cf8" opacity="0.7"/>
+    <circle cx="910" cy="230" r="6" fill="#38bdf8" opacity="0.65"/>
+    <circle cx="910" cy="310" r="6" fill="#14b8a6" opacity="0.65"/>
+    <circle cx="1025" cy="395" r="9" fill="#10b981" opacity="0.7"/>
+  </g>
+
+  <!-- Center Hero Card (framed inside x=280..840 so Kaggle's 1:1 center thumbnail crop is razor-sharp) -->
+  <rect x="292" y="54" width="536" height="452" rx="26" fill="#0b1222" fill-opacity="0.82" stroke="#1e293b" stroke-width="2"/>
+  <rect x="292" y="54" width="536" height="5" rx="2.5" fill="url(#accentBar)"/>
+
+  <!-- Top Pill -->
+  <rect x="404" y="88" width="312" height="34" rx="17" fill="#14b8a6" fill-opacity="0.16" stroke="#5eead4" stroke-opacity="0.5" stroke-width="1.2"/>
+  <text x="560" y="110" text-anchor="middle" font-family="DejaVu Sans, Arial, Helvetica, sans-serif" font-size="14" font-weight="700" fill="#99f6e4" letter-spacing="1.2">DAILY MEDALLION LAKEHOUSE</text>
+
+  <!-- Stylized Medallion Emblem (3 stacked database/atlas rings) -->
+  <g transform="translate(560, 182)">
+    <ellipse cx="0" cy="26" rx="46" ry="13" fill="#f59e0b" fill-opacity="0.22" stroke="#fbbf24" stroke-width="2.2"/>
+    <ellipse cx="0" cy="4" rx="46" ry="13" fill="#38bdf8" fill-opacity="0.22" stroke="#38bdf8" stroke-width="2.2"/>
+    <ellipse cx="0" cy="-18" rx="46" ry="13" fill="#14b8a6" fill-opacity="0.30" stroke="#2dd4bf" stroke-width="2.5"/>
+    <circle cx="0" cy="-18" r="5" fill="#f8fafc"/>
+  </g>
+
+  <!-- Main Title -->
+  <text x="560" y="274" text-anchor="middle" font-family="DejaVu Sans, Arial, Helvetica, sans-serif" font-size="38" font-weight="800" fill="#ffffff" letter-spacing="-0.6">AI Agent Resources</text>
+  <text x="560" y="314" text-anchor="middle" font-family="DejaVu Sans, Arial, Helvetica, sans-serif" font-size="24" font-weight="700" fill="#5eead4" letter-spacing="0.4">SQLite · Parquet · 9 Sources</text>
+
+  <!-- Subtitle -->
+  <text x="560" y="354" text-anchor="middle" font-family="DejaVu Sans, Arial, Helvetica, sans-serif" font-size="16" fill="#cbd5e1">GitHub Repos · MCP Servers · Skills · Plugins</text>
+
+  <!-- Bottom 3 Medallion Tier Badges -->
+  <g font-family="DejaVu Sans, Arial, Helvetica, sans-serif" font-size="13" font-weight="700">
+    <rect x="330" y="392" width="144" height="38" rx="10" fill="#1e293b" stroke="#f59e0b" stroke-opacity="0.65" stroke-width="1.3"/>
+    <text x="402" y="416" text-anchor="middle" fill="#fde68a">BRONZE · 9 APIs</text>
+
+    <rect x="488" y="392" width="144" height="38" rx="10" fill="#1e293b" stroke="#38bdf8" stroke-opacity="0.65" stroke-width="1.3"/>
+    <text x="560" y="416" text-anchor="middle" fill="#bae6fd">SILVER · CLEAN</text>
+
+    <rect x="646" y="392" width="144" height="38" rx="10" fill="#1e293b" stroke="#14b8a6" stroke-opacity="0.75" stroke-width="1.3"/>
+    <text x="718" y="416" text-anchor="middle" fill="#99f6e4">GOLD · MARTS</text>
+  </g>
+
+  <!-- Footer slug -->
+  <text x="560" y="472" text-anchor="middle" font-family="DejaVu Sans Mono, Courier New, monospace" font-size="13.5" fill="#94a3b8">wyattowalsh / agent-resources-db</text>
+</svg>

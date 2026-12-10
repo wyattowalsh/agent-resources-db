@@ -591,7 +591,6 @@ KAGGLE_ARTIFACT_FILES: tuple[str, ...] = (
     "tbls_schema.json",
     "schema.dbml",
     "gold_manifest.json",
-    "dataset-metadata.json",
 )
 
 
@@ -615,6 +614,25 @@ def _is_auth_error(exc: BaseException) -> bool:
     return "401" in msg or "403" in msg or "unauthorized" in msg or "forbidden" in msg
 
 
+def _sync_kaggle_dataset_metadata(dataset_slug: str, meta_dir: Path) -> bool:
+    """Push dataset-metadata.json (title, subtitle, tags, license, provenance, update frequency, cover image, file/column schemas) via Kaggle API."""
+    meta_file = meta_dir / "dataset-metadata.json"
+    if not meta_file.exists():
+        logger.warning(f"Skipping Kaggle metadata sync: {meta_file} not found.")
+        return False
+    try:
+        from kaggle.api.kaggle_api_extended import KaggleApi
+
+        api = KaggleApi()
+        api.authenticate()
+        api.dataset_metadata_update(dataset_slug, str(meta_dir))
+        logger.success(f"Synced Kaggle Dataset metadata & cover image for '{dataset_slug}'.")
+        return True
+    except (Exception, SystemExit) as exc:
+        logger.warning(f"Kaggle metadata sync skipped/failed (data upload unaffected): {type(exc).__name__}: {exc}")
+        return False
+
+
 def publish_kaggle_dataset(
     dataset_slug: str = KAGGLE_DATASET_SLUG,
     version_notes: str = "",
@@ -622,7 +640,7 @@ def publish_kaggle_dataset(
     work_dir: Path | None = None,
     max_attempts: int = 3,
 ) -> dict[str, Any]:
-    """Stage clean exported dataset artifacts and publish/update a Kaggle Dataset version via kagglehub."""
+    """Stage clean exported dataset artifacts, publish via kagglehub, and sync full Kaggle metadata card."""
     src_dir = work_dir or WORK_DIR
     dataset_url = f"https://www.kaggle.com/datasets/{dataset_slug}"
     token = get_secret(("KAGGLE_API_TOKEN",), "Kaggle API token")
@@ -703,7 +721,10 @@ def publish_kaggle_dataset(
     finally:
         shutil.rmtree(stage_dir, ignore_errors=True)
 
-    logger.success(f"Published Kaggle Dataset '{dataset_url}' ({len(staged_files)} files): {notes}")
+    metadata_synced = _sync_kaggle_dataset_metadata(dataset_slug, src_dir)
+    logger.success(
+        f"Published Kaggle Dataset '{dataset_url}' ({len(staged_files)} files, metadata_synced={metadata_synced}): {notes}"
+    )
     ok_receipt: dict[str, Any] = {
         "published": True,
         "dataset_slug": dataset_slug,
@@ -711,6 +732,7 @@ def publish_kaggle_dataset(
         "version_notes": notes,
         "files_uploaded": sorted(staged_files),
         "dataset_url": dataset_url,
+        "metadata_synced": metadata_synced,
         "published_at": utcnow().isoformat(),
     }
     write_publish_receipt(ok_receipt, src_dir)

@@ -27,6 +27,7 @@ from .clients import (
     utcnow,
 )
 from .github_ingest import robust_minmax
+from .kaggle_meta import write_kaggle_dataset_metadata
 from .models import (
     BronzePipelineRun,
     DataQualityReport,
@@ -639,9 +640,12 @@ def build_gold_marts(
         all_repo_snaps = [s.model_dump() for s in session.exec(select(GoldDailyRepoSnapshot)).all()]
         all_eco_snaps = [s.model_dump() for s in session.exec(select(GoldDailyEcosystemSnapshot)).all()]
 
+    tabular_frames: dict[str, pl.DataFrame] = {}
     try:
         gold_df.write_parquet(WORK_DIR / "gold_agent_repo_mart.parquet")
+        tabular_frames["gold_agent_repo_mart.parquet"] = gold_df
         gap_mart_df.write_parquet(WORK_DIR / "gold_registry_gap_mart.parquet")
+        tabular_frames["gold_registry_gap_mart.parquet"] = gap_mart_df
         if reg_rows:
             listings_mart_df = (
                 pl.DataFrame(reg_rows)
@@ -666,6 +670,7 @@ def build_gold_marts(
                 dq_report["pandera_error"] = (dq_report.get("pandera_error") or f"listings_mart: {exc}")[:500]
                 logger.error(f"Registry listings mart Pandera validation failed: {exc}")
             listings_mart_df.write_parquet(WORK_DIR / "gold_registry_listings_mart.parquet")
+            tabular_frames["gold_registry_listings_mart.parquet"] = listings_mart_df
         if all_repo_snaps:
             repo_snaps_df = pl.DataFrame(all_repo_snaps).sort(["snapshot_date", "rank_overall"])
             try:
@@ -676,6 +681,7 @@ def build_gold_marts(
                 dq_report["pandera_error"] = (dq_report.get("pandera_error") or f"daily_repo_snapshots: {exc}")[:500]
                 logger.error(f"Daily repo snapshots Pandera validation failed: {exc}")
             repo_snaps_df.write_parquet(WORK_DIR / "gold_daily_repo_snapshots.parquet")
+            tabular_frames["gold_daily_repo_snapshots.parquet"] = repo_snaps_df
         if all_eco_snaps:
             eco_snaps_df = pl.DataFrame(all_eco_snaps).sort("snapshot_date")
             try:
@@ -686,6 +692,7 @@ def build_gold_marts(
                 dq_report["pandera_error"] = (dq_report.get("pandera_error") or f"daily_ecosystem_snapshots: {exc}")[:500]
                 logger.error(f"Daily ecosystem snapshots Pandera validation failed: {exc}")
             eco_snaps_df.write_parquet(WORK_DIR / "gold_daily_ecosystem_snapshots.parquet")
+            tabular_frames["gold_daily_ecosystem_snapshots.parquet"] = eco_snaps_df
         if topic_rows:
             topic_df = pl.DataFrame(topic_rows)
             try:
@@ -693,11 +700,14 @@ def build_gold_marts(
             except Exception as exc:
                 logger.warning(f"Topic governance Pandera check warning: {exc}")
             topic_df.write_parquet(WORK_DIR / "gold_topic_governance_mart.parquet")
+            tabular_frames["gold_topic_governance_mart.parquet"] = topic_df
         if rm_full_rows:
-            pl.DataFrame(rm_full_rows).join(
+            readmes_export_df = pl.DataFrame(rm_full_rows).join(
                 gold_df.select(["id", "full_name", "primary_category", "stars", "ecosystem_score"]),
                 left_on="repo_id", right_on="id", how="inner",
-            ).sort("ecosystem_score", descending=True).write_parquet(WORK_DIR / "silver_repo_readmes.parquet")
+            ).sort("ecosystem_score", descending=True)
+            readmes_export_df.write_parquet(WORK_DIR / "silver_repo_readmes.parquet")
+            tabular_frames["silver_repo_readmes.parquet"] = readmes_export_df
 
         # Persist BronzePipelineRun after ALL Pandera gates so SQLite telemetry matches gold_manifest.json
         run_status = "success" if (dq_report["passed"] and not stage_errs) else "partial"
@@ -727,32 +737,9 @@ def build_gold_marts(
             session.commit()
 
         list_cols = ["categories", "sources", "listing_types", "glama_urls", "all_listing_urls", "monorepo_subpaths"]
-        gold_df.with_columns([pl.col(c).list.join(" | ") for c in list_cols if c in gold_df.columns]).write_csv(
-            WORK_DIR / "gold_agent_repo_mart.csv"
-        )
-
-        # Prepare connected Kaggle Dataset metadata right in WORK_DIR with live stats & quickstart
-        dataset_meta = {
-            "title": "AI Agent Resources DB (GitHub + MCP + Skills Medallion)",
-            "id": dataset_slug,
-            "licenses": [{"name": "MIT"}],
-            "subtitle": "Daily-updated Medallion SQLite + Parquet catalog of AI agent repos, MCP servers, skills, and plugins.",
-            "description": (
-                f"Continuously refreshed Medallion (Bronze/Silver/Gold) SQLite database and Parquet marts "
-                f"(schema v3.0.0, pkg v{__version__}, snapshot {snapshot_date}) indexing "
-                f"{gold_df.height:,} active GitHub repos, {len(reg_rows):,} external registry listings, "
-                f"and {len(all_eco_snaps)} daily snapshot(s) across Official MCP Registry, Glama.ai, "
-                f"PulseMCP (via mcptoplist.com CC BY 4.0), Anthropic Official, OpenAI Official, skills.sh, mcp.so, and sickn33/agentic-awesome-skills.\n\n"
-                f"Quickstart (Polars): `pl.read_parquet('gold_agent_repo_mart.parquet')` or "
-                f"`pl.read_parquet('gold_registry_listings_mart.parquet')`.\n"
-                f"Quickstart (SQLite — 13 analytical views): `SELECT * FROM v_hidden_gems LIMIT 20;` or `SELECT * FROM v_mcp_powerhouses LIMIT 20;` on `agent_resources_medallion.db`.\n"
-                f"Schema Diagrams (DBML / ChartDB / tbls / Liam ERD): import `chartdb_schema.json` into https://github.com/chartdb/chartdb, "
-                f"`schema.dbml` into https://dbdiagram.io, or `tbls_schema.json` into https://github.com/k1LoW/tbls & https://github.com/liam-hq/liam.\n\n"
-                f"Attribution: MCP directory data includes records from Glama (https://glama.ai, canonical glama_url preserved) "
-                f"and MCP Ecosystem Dataset, mcptoplist.com (CC BY 4.0, https://mcptoplist.com)."
-            ),
-        }
-        (WORK_DIR / "dataset-metadata.json").write_text(json.dumps(dataset_meta, indent=2), encoding="utf-8")
+        gold_csv_df = gold_df.with_columns([pl.col(c).list.join(" | ") for c in list_cols if c in gold_df.columns])
+        gold_csv_df.write_csv(WORK_DIR / "gold_agent_repo_mart.csv")
+        tabular_frames["gold_agent_repo_mart.csv"] = gold_csv_df
     finally:
         finalize_sqlite_for_export()
         close_all_clients()
@@ -802,6 +789,15 @@ def build_gold_marts(
         "data_quality": dq_report,
     }
     (WORK_DIR / "gold_manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    write_kaggle_dataset_metadata(
+        dataset_slug=dataset_slug,
+        work_dir=WORK_DIR,
+        snapshot_date=snapshot_date,
+        gold_df=gold_df,
+        listings_count=len(reg_rows),
+        snapshot_days=len(all_eco_snaps),
+        tabular_frames=tabular_frames,
+    )
 
     logger.success(
         f"Gold marts exported to {WORK_DIR} -> {gold_df.height:,} repos "

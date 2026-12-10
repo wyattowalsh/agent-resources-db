@@ -300,7 +300,7 @@ def test_publish_kaggle_dataset_staging_and_auth(tmp_path: Path, monkeypatch: py
     res_ok = clients_mod.publish_kaggle_dataset("owner/ds", version_notes="v0.2.6 test", work_dir=tmp_path)
     assert res_ok["published"] is True
     assert uploaded["handle"] == "owner/ds"
-    assert uploaded["files"] == ["dataset-metadata.json", "gold_manifest.json"]
+    assert uploaded["files"] == ["gold_manifest.json"]
     assert uploaded["notes"] == "v0.2.6 test"
     assert not (tmp_path / "_kaggle_upload_stage").exists()
 

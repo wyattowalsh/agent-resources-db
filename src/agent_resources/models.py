@@ -113,6 +113,7 @@ class PublishReceipt(BaseModel):
     version_notes: str = PydanticField(default="", description="Version notes submitted with the Kaggle Dataset upload")
     files_uploaded: list[str] = PydanticField(default_factory=list, description="Sorted list of artifact filenames staged and uploaded")
     dataset_url: str = PydanticField(default="", description="Public Kaggle Dataset URL")
+    metadata_synced: bool = PydanticField(default=False, description="True when KaggleApi.dataset_metadata_update synced dataset-metadata.json & cover image")
     published_at: str = PydanticField(default_factory=lambda: utcnow().isoformat(), description="UTC ISO-8601 timestamp when receipt was recorded")
 
 
