@@ -924,6 +924,197 @@ def test_kaggle_dataset_metadata_10_of_10_usability_and_sync(
     assert km_mod.stage_cover_image(fallback_dir) is None
 
 
+def test_full_multiday_fixture_all_13_artifacts_views_and_metadata_schemas(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Multi-day fixture populating all 13 artifacts verifies every view, metadata column schema, and notebook column contract."""
+    import json
+    import re
+
+    import nbformat
+
+    db_path = _bind_temp_medallion(tmp_path, monkeypatch)
+    init_and_upgrade_alembic()
+
+    with Session(models_mod.engine) as session:
+        # Prior UTC day snapshots so 7-day momentum & sparkline populate
+        session.add(
+            models_mod.GoldDailyEcosystemSnapshot(
+                snapshot_date="2026-12-08",
+                repos_total=2,
+                active_90d_repos=2,
+                official_repos=1,
+                readmes_cached=2,
+                listings_total=3,
+                gap_repos=1,
+                total_stars=1500,
+                total_downloads=2000,
+                median_stars=750.0,
+                category_counts_json='{"mcp-server": 1, "coding-agent": 1}',
+                source_coverage_json='{"official_mcp": 1, "glama": 1}',
+            )
+        )
+        session.add(
+            models_mod.GoldDailyRepoSnapshot(
+                snapshot_date="2026-12-08",
+                repo_id=601,
+                full_name="acme/omni-mcp",
+                primary_category="mcp-server",
+                stars=900,
+                forks=100,
+                open_issues=5,
+                stars_per_day=8.0,
+                is_active_90d=True,
+                registry_source_count=2,
+                total_downloads=1500,
+                ecosystem_score=0.75,
+                rank_overall=2,
+            )
+        )
+        session.add(
+            SilverRepo(
+                id=601,
+                full_name="acme/omni-mcp",
+                full_name_lower="acme/omni-mcp",
+                description="Full-featured MCP server with remote endpoints",
+                stars=1050,
+                forks=130,
+                open_issues=4,
+                language="TypeScript",
+                license_spdx="MIT",
+                created_at="2026-09-01T00:00:00Z",
+                pushed_at="2026-12-09T00:00:00Z",
+                topics_json='["mcp-server","ai-agent"]',
+            )
+        )
+        session.add(
+            SilverRepo(
+                id=602,
+                full_name="acme/code-pilot",
+                full_name_lower="acme/code-pilot",
+                description="Autonomous terminal coding agent",
+                stars=600,
+                forks=85,
+                open_issues=12,
+                language="Python",
+                license_spdx="Apache-2.0",
+                created_at="2026-10-01T00:00:00Z",
+                pushed_at="2026-12-09T00:00:00Z",
+                topics_json='["coding-agent","ai-agent"]',
+            )
+        )
+        session.add(
+            models_mod.SilverRepoReadme(
+                repo_id=601,
+                readme_sha="sha601",
+                readme_text="# Omni MCP\nProduction MCP server with tools and remote transport.",
+                readme_chars=65,
+            )
+        )
+        session.add(
+            models_mod.SilverTopic(
+                name="mcp-server",
+                matched_query="mcp-server",
+                repo_count=120,
+                signal_score=0.92,
+                status="keep",
+                prune_reason="curated_seed",
+                curated=True,
+            )
+        )
+        session.add(
+            SilverRegistryListing(
+                source="official_mcp",
+                external_id="acme/omni-mcp",
+                listing_type="mcp_server",
+                name="omni-mcp",
+                github_full_name_lower="acme/omni-mcp",
+                package_registry="npm",
+                package_name="@acme/omni-mcp",
+                tools_count=12,
+                remotes_count=2,
+                downloads=2200,
+                is_official=True,
+            )
+        )
+        session.add(
+            SilverRegistryListing(
+                source="glama",
+                external_id="glama-omni-mcp",
+                listing_type="mcp_server",
+                name="omni-mcp",
+                canonical_url="https://glama.ai/mcp/reference",
+                github_full_name_lower="acme/omni-mcp",
+                tools_count=12,
+            )
+        )
+        session.add(
+            SilverRegistryListing(
+                source="pulsemcp",
+                external_id="gap/unbackfilled-mcp",
+                listing_type="mcp_server",
+                name="unbackfilled-mcp",
+                github_full_name_lower="gap/unbackfilled-mcp",
+                registry_stars=320,
+            )
+        )
+        session.commit()
+
+    gold_df = build_gold_marts()
+    assert gold_df.height == 2
+    omni_row = gold_df.filter(pl.col("id") == 601).row(0, named=True)
+    assert omni_row["stars_delta_7d"] == 150
+    assert omni_row["downloads_delta_7d"] == 700
+    assert omni_row["momentum_window_days"] >= 1
+
+    # All 13 Kaggle artifact files exist and are fully documented with zero generic column descriptions
+    meta = json.loads((tmp_path / "dataset-metadata.json").read_text(encoding="utf-8"))
+    resource_paths = {r["path"] for r in meta["resources"]}
+    assert resource_paths == set(clients_mod.KAGGLE_ARTIFACT_FILES)
+    for res in meta["resources"]:
+        assert (tmp_path / res["path"]).exists()
+        if "schema" in res:
+            for field in res["schema"]["fields"]:
+                assert not field["description"].startswith("Derived Gold/Silver attribute"), (
+                    f"Generic description for {field['name']} in {res['path']}"
+                )
+
+    # All 13 SQL views execute cleanly on the populated multi-day DB
+    with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as conn:
+        views = [
+            r[0]
+            for r in conn.execute("SELECT name FROM sqlite_master WHERE type='view' ORDER BY name").fetchall()
+        ]
+        assert len(views) == 13
+        for vname in views:
+            conn.execute(f"SELECT * FROM {vname} LIMIT 5").fetchall()
+
+    # Multi-day sparkline & momentum movers render cleanly in HTML dashboard
+    dash_html = render_dashboard_html(gold_df, work_dir=tmp_path, db_path=db_path)
+    assert "Total Stars Trajectory" in dash_html
+    assert "acme/omni-mcp" in dash_html
+
+    # Verify DataFrame column references in all 3 analytics notebooks exist in live Parquet schemas
+    frames = {
+        "gold_df": pl.read_parquet(tmp_path / "gold_agent_repo_mart.parquet"),
+        "listings_df": pl.read_parquet(tmp_path / "gold_registry_listings_mart.parquet"),
+        "readmes_df": pl.read_parquet(tmp_path / "silver_repo_readmes.parquet"),
+        "topics_df": pl.read_parquet(tmp_path / "gold_topic_governance_mart.parquet"),
+        "gap_df": pl.read_parquet(tmp_path / "gold_registry_gap_mart.parquet"),
+    }
+    kaggle_dir = Path(__file__).resolve().parent.parent / "kaggle"
+    for nb_path in sorted(kaggle_dir.glob("0*.ipynb")):
+        nb = nbformat.read(nb_path, as_version=4)
+        src = "\n".join(c.source for c in nb.cells if c.cell_type == "code")
+        for df_name, col_name in re.findall(
+            r"\b(gold_df|listings_df|readmes_df|topics_df|gap_df)\[[\"']([a-zA-Z0-9_]+)[\"']\]", src
+        ):
+            assert col_name in frames[df_name].columns, (
+                f"{nb_path.name} references missing column {df_name}['{col_name}']"
+            )
+
+
+
 
 
 

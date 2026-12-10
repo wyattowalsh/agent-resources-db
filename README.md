@@ -85,6 +85,7 @@ uv run agent-resources --list-plugins
 uv run agent-resources --dry-run --only-sources official_mcp,pulsemcp,skills_sh
 uv run agent-resources --discover all --limit 10
 uv run agent-resources --export-schema
+uv run agent-resources --sync-kaggle-meta
 ```
 
 Add new data sources, Gold scoring metrics, or taxonomy rules without editing core pipeline files via `agent_resources.plugins` (or third-party `agent_resources.plugins` entry points):
@@ -107,9 +108,10 @@ def metric_issue_health(df: pl.DataFrame, ctx: dict[str, np.ndarray]) -> np.ndar
 ```
 
 <details>
-<summary><strong>Kaggle Notebook Secrets, Quality Gates &amp; Takumi Visuals</strong></summary>
+<summary><strong>Kaggle Notebook Secrets, Quality Gates, 10/10 Metadata Sync &amp; Takumi Visuals</strong></summary>
 
-- **Kaggle Secrets (`Add-ons → Secrets`):** `GITHUB_TOKEN` (public read-only PAT) and `GLAMA_API_KEY` (required); `KAGGLE_API_TOKEN` or `KAGGLE_USERNAME` + `KAGGLE_KEY` (auto-publish). Official MCP Registry, PulseMCP (`mcptoplist.com`), `skills.sh`, `mcp.so`, and GitHub catalog repos require zero secrets.
+- **Kaggle Secrets (`Add-ons → Secrets`):** `GITHUB_TOKEN` (public read-only PAT) and `GLAMA_API_KEY` (required); `KAGGLE_API_TOKEN` or `KAGGLE_USERNAME` + `KAGGLE_KEY` (auto-publish + metadata sync). Official MCP Registry, PulseMCP (`mcptoplist.com`), `skills.sh`, `mcp.so`, and GitHub catalog repos require zero secrets.
+- **10/10 Kaggle Usability &amp; DQ Diagnostics:** Every publish stages `dataset-metadata.json` (title, subtitle, tags, MIT license, daily update frequency, 9-source provenance, file descriptions, and 100% explicit per-column schemas) plus the 2:1 Atlas cover image (`assets/dataset-cover-image.png`) and syncs via `KaggleApi.dataset_metadata_update()` with retry/backoff. Per-source volume-regression warnings (`source_regression_warnings`) surface non-blocking scraper drops in `gold_manifest.json` and the HTML dashboard.
 - **Local Verification:** `uv run ruff check src/ tests/ scripts/`, `uv run ty check src/`, and `uv run pytest -q` (enforces `>= 90%` branch+line coverage).
 - **Takumi README &amp; Social Cards:** HTML templates and renderer live in [`scripts/takumi/`](scripts/takumi/) (`hero-banner.html`, `render.ts`) for re-rendering raster PNG/OG cards with [Takumi](https://github.com/kane50613/takumi).
 
