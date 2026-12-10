@@ -1113,6 +1113,19 @@ def test_full_multiday_fixture_all_13_artifacts_views_and_metadata_schemas(
                 f"{nb_path.name} references missing column {df_name}['{col_name}']"
             )
 
+    # Static repo Kaggle manifests stay valid and aligned with 10/10 Usability metadata rules
+    repo_ds_meta = json.loads((kaggle_dir / "dataset-metadata.json").read_text(encoding="utf-8"))
+    assert 6 <= len(repo_ds_meta["title"]) <= 50
+    assert 20 <= len(repo_ds_meta["subtitle"]) <= 80
+    assert repo_ds_meta["expectedUpdateFrequency"] == "daily"
+    assert repo_ds_meta["userSpecifiedSources"]
+    assert (kaggle_dir / repo_ds_meta["image"]).resolve().is_file()
+
+    repo_kern_meta = json.loads((kaggle_dir / "kernel-metadata.json").read_text(encoding="utf-8"))
+    assert repo_kern_meta["is_private"] is False
+    assert "wyattowalsh/agent-resources-db" in repo_kern_meta["dataset_sources"]
+
+
 
 
 

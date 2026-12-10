@@ -643,9 +643,19 @@ def _sync_kaggle_dataset_metadata(
         return False
     try:
         from kaggle.api.kaggle_api_extended import KaggleApi
+
+        import kaggle
     except ImportError as exc:
         logger.warning(f"Kaggle metadata sync skipped (kaggle SDK unavailable): {type(exc).__name__}: {exc}")
         return False
+
+    kaggle_ver = str(getattr(kaggle, "__version__", "") or "")
+    if kaggle_ver:
+        parts = [int(p) for p in kaggle_ver.split(".")[:2] if p.isdigit()]
+        if len(parts) == 2 and tuple(parts) < (2, 1):
+            logger.warning(
+                f"Detected kaggle=={kaggle_ver} (<2.1.0); upgrade to kaggle>=2.2.0 for dataset cover image upload."
+            )
 
     attempts = max(1, max_attempts)
     for attempt in range(1, attempts + 1):
