@@ -277,17 +277,34 @@ def _dq_strip_html(dq: dict[str, Any], receipt: dict[str, Any] | None) -> str:
     pub_link = ""
     if receipt and receipt.get("published") and receipt.get("dataset_slug"):
         slug = html.escape(str(receipt["dataset_slug"]))
+        meta_pill = (
+            _pill("✓ Metadata Synced", "#dcfce7", "#166534")
+            if receipt.get("metadata_synced")
+            else _pill("Metadata Sync Skipped", "#fef3c7", "#92400e")
+        )
         pub_link = (
+            f'<span style="margin-left:auto;display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">'
+            f"{meta_pill}"
             f'<a href="https://www.kaggle.com/datasets/{slug}" target="_blank" rel="noopener noreferrer" '
-            f'style="margin-left:auto;background:#0f766e;color:#ffffff;text-decoration:none;'
+            f'style="background:#0f766e;color:#ffffff;text-decoration:none;'
             f'padding:3px 10px;border-radius:999px;font-size:11px;font-weight:700;">'
-            f"Published &rarr; {slug}</a>"
+            f"Published &rarr; {slug}</a></span>"
+        )
+    reg_warns = [str(w) for w in (dq.get("source_regression_warnings") or []) if str(w).strip()]
+    warn_banner = ""
+    if reg_warns:
+        warn_pills = "".join(_pill(w, "#fef3c7", "#92400e") for w in reg_warns)
+        warn_banner = (
+            '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px;'
+            'padding:8px 14px;background:#fffbeb;border:1px solid #fde68a;border-radius:10px;">'
+            '<span style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;'
+            f'color:#92400e;margin-right:4px;">Coverage Regression</span>{warn_pills}</div>'
         )
     return (
         '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px;'
         'padding:10px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;">'
         '<span style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;'
-        f'color:#475569;margin-right:4px;">DQ Gates</span>{pills}{pub_link}</div>'
+        f'color:#475569;margin-right:4px;">DQ Gates</span>{pills}{pub_link}</div>{warn_banner}'
     )
 
 

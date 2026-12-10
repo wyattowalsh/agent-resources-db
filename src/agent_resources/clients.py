@@ -614,23 +614,62 @@ def _is_auth_error(exc: BaseException) -> bool:
     return "401" in msg or "403" in msg or "unauthorized" in msg or "forbidden" in msg
 
 
-def _sync_kaggle_dataset_metadata(dataset_slug: str, meta_dir: Path) -> bool:
-    """Push dataset-metadata.json (title, subtitle, tags, license, provenance, update frequency, cover image, file/column schemas) via Kaggle API."""
+def resolve_kaggle_credentials() -> bool:
+    """Resolve Kaggle credentials from Kaggle Secrets, env vars, or ~/.kaggle/kaggle.json into os.environ."""
+    token = get_secret(("KAGGLE_API_TOKEN",), "Kaggle API token")
+    if token:
+        os.environ["KAGGLE_API_TOKEN"] = token
+        return True
+    username = get_secret(("KAGGLE_USERNAME",), "Kaggle username")
+    api_key = get_secret(("KAGGLE_KEY",), "Kaggle API key")
+    if username and api_key:
+        os.environ["KAGGLE_USERNAME"] = username
+        os.environ["KAGGLE_KEY"] = api_key
+        return True
+    return (Path.home() / ".kaggle" / "kaggle.json").exists()
+
+
+def _sync_kaggle_dataset_metadata(
+    dataset_slug: str,
+    meta_dir: Path,
+    *,
+    max_attempts: int = 3,
+    initial_delay_s: float = 2.0,
+) -> bool:
+    """Push dataset-metadata.json (title, subtitle, tags, license, provenance, update frequency, cover image, file/column schemas) via Kaggle API with retry."""
     meta_file = meta_dir / "dataset-metadata.json"
     if not meta_file.exists():
         logger.warning(f"Skipping Kaggle metadata sync: {meta_file} not found.")
         return False
     try:
         from kaggle.api.kaggle_api_extended import KaggleApi
-
-        api = KaggleApi()
-        api.authenticate()
-        api.dataset_metadata_update(dataset_slug, str(meta_dir))
-        logger.success(f"Synced Kaggle Dataset metadata & cover image for '{dataset_slug}'.")
-        return True
-    except (Exception, SystemExit) as exc:
-        logger.warning(f"Kaggle metadata sync skipped/failed (data upload unaffected): {type(exc).__name__}: {exc}")
+    except ImportError as exc:
+        logger.warning(f"Kaggle metadata sync skipped (kaggle SDK unavailable): {type(exc).__name__}: {exc}")
         return False
+
+    attempts = max(1, max_attempts)
+    for attempt in range(1, attempts + 1):
+        try:
+            api = KaggleApi()
+            api.authenticate()
+            api.dataset_metadata_update(dataset_slug, str(meta_dir))
+            logger.success(f"Synced Kaggle Dataset metadata & cover image for '{dataset_slug}'.")
+            return True
+        except (Exception, SystemExit) as exc:
+            if _is_auth_error(exc) or attempt >= attempts:
+                logger.warning(
+                    f"Kaggle metadata sync skipped/failed after {attempt}/{attempts} attempt(s) "
+                    f"(data upload unaffected): {type(exc).__name__}: {exc}"
+                )
+                return False
+            backoff = min(initial_delay_s * (2 ** (attempt - 1)), 8.0)
+            logger.warning(
+                f"Kaggle metadata sync attempt {attempt}/{attempts} failed ({type(exc).__name__}); "
+                f"retrying in {backoff:.1f}s"
+            )
+            if backoff > 0:
+                time.sleep(backoff)
+    return False  # pragma: no cover
 
 
 def publish_kaggle_dataset(
@@ -643,20 +682,7 @@ def publish_kaggle_dataset(
     """Stage clean exported dataset artifacts, publish via kagglehub, and sync full Kaggle metadata card."""
     src_dir = work_dir or WORK_DIR
     dataset_url = f"https://www.kaggle.com/datasets/{dataset_slug}"
-    token = get_secret(("KAGGLE_API_TOKEN",), "Kaggle API token")
-    username: str | None = None
-    api_key: str | None = None
-    if token:
-        os.environ["KAGGLE_API_TOKEN"] = token
-    else:
-        username = get_secret(("KAGGLE_USERNAME",), "Kaggle username")
-        api_key = get_secret(("KAGGLE_KEY",), "Kaggle API key")
-        if username and api_key:
-            os.environ["KAGGLE_USERNAME"] = username
-            os.environ["KAGGLE_KEY"] = api_key
-
-    has_json_creds = (Path.home() / ".kaggle" / "kaggle.json").exists()
-    if not token and not (username and api_key) and not has_json_creds:
+    if not resolve_kaggle_credentials():
         logger.warning(
             "Skipping Kaggle Dataset publish: no KAGGLE_API_TOKEN or KAGGLE_USERNAME+KAGGLE_KEY found. "
             "Add them in Kaggle Add-ons -> Secrets to automatically publish new dataset versions."

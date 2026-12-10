@@ -275,4 +275,27 @@ def test_cli_discover_missing_db_exits_cleanly_without_creating_file(
     assert "Database not found" in capsys.readouterr().err
 
 
+def test_cli_sync_kaggle_meta_success_and_missing_creds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """--sync-kaggle-meta pushes metadata when credentials exist and returns exit code 1 when unavailable."""
+    monkeypatch.setattr(cli_mod, "WORK_DIR", tmp_path)
+    monkeypatch.setattr(cli_mod, "resolve_kaggle_credentials", lambda: True)
+    monkeypatch.setattr(cli_mod, "_sync_kaggle_dataset_metadata", lambda slug, wdir: slug == "me/ds" and wdir == tmp_path)
+
+    rc_ok = cli_mod.main(["--sync-kaggle-meta", "--kaggle-slug", "me/ds"])
+    assert rc_ok == 0
+    payload_ok = json.loads(capsys.readouterr().out)
+    assert payload_ok["metadata_synced"] is True
+    assert payload_ok["credentials_found"] is True
+
+    monkeypatch.setattr(cli_mod, "resolve_kaggle_credentials", lambda: False)
+    rc_no_creds = cli_mod.main(["--sync-kaggle-meta", "--kaggle-slug", "me/ds"])
+    assert rc_no_creds == 1
+    payload_fail = json.loads(capsys.readouterr().out)
+    assert payload_fail["metadata_synced"] is False
+    assert payload_fail["credentials_found"] is False
+
+
+
 

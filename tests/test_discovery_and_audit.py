@@ -748,6 +748,9 @@ def test_source_coverage_regression_warnings_in_gold_manifest(
     assert dq["source_coverage_deltas"]["official_mcp"]["delta"] == -19
     assert any(w.startswith("official_mcp:") for w in dq["source_regression_warnings"])
     assert any(w.startswith("glama:") for w in dq["source_regression_warnings"])
+    dash_html = render_dashboard_html(gold_df, work_dir=tmp_path, db_path=tmp_path / "agent_resources_medallion.db")
+    assert "Coverage Regression" in dash_html
+    assert "official_mcp:" in dash_html
 
 
 def test_kaggle_dataset_metadata_10_of_10_usability_and_sync(
@@ -817,10 +820,13 @@ def test_kaggle_dataset_metadata_10_of_10_usability_and_sync(
     for res in resources:
         assert (tmp_path / res["path"]).exists(), f"Missing resource file: {res['path']}"
         assert res["description"]
+        if "schema" in res:
+            for f in res["schema"]["fields"]:
+                assert f["description"]
+                assert not f["description"].startswith("Derived Gold/Silver attribute"), f"Generic description for {f['name']} in {res['path']}"
         if res["path"] == "gold_agent_repo_mart.parquet":
             field_names = [f["name"] for f in res["schema"]["fields"]]
             assert field_names == list(gold_df.columns)
-            assert all(f["description"] for f in res["schema"]["fields"])
 
     # Verify publish_kaggle_dataset uploads clean data artifacts (not metadata/cover) and calls dataset_metadata_update
     uploaded_batches: list[list[str]] = []
@@ -859,18 +865,51 @@ def test_kaggle_dataset_metadata_10_of_10_usability_and_sync(
     assert "dataset-cover-image.png" not in uploaded_batches[0]
     assert synced_calls == [("wyattowalsh/agent-resources-db", str(tmp_path))]
 
-    # Graceful degradation when KaggleApi.dataset_metadata_update calls sys.exit(1)
+    # Dashboard surfaces metadata_synced pill cleanly
+    html_synced = render_dashboard_html(gold_df, work_dir=tmp_path, db_path=tmp_path / "agent_resources_medallion.db")
+    assert "Metadata Synced" in html_synced
+
+    # Transient SystemExit(1) recovers on retry without blocking publish
+    flaky_attempts = {"n": 0}
+
+    class _FlakyMetaApi(_FakeKaggleApi):
+        def dataset_metadata_update(self, slug: str, path: str) -> None:
+            flaky_attempts["n"] += 1
+            if flaky_attempts["n"] == 1:
+                raise SystemExit(1)
+            synced_calls.append((slug, path))
+
+    fake_kaggle_mod.KaggleApi = _FlakyMetaApi  # type: ignore[attr-defined]
+    assert clients_mod._sync_kaggle_dataset_metadata("wyattowalsh/agent-resources-db", tmp_path, initial_delay_s=0.0) is True
+    assert flaky_attempts["n"] == 2
+
+    # Auth error fails fast on attempt 1 without retrying
+    auth_attempts = {"n": 0}
+
+    class _AuthFailMetaApi(_FakeKaggleApi):
+        def dataset_metadata_update(self, _slug: str, _path: str) -> None:
+            auth_attempts["n"] += 1
+            raise RuntimeError("401 Unauthorized")
+
+    fake_kaggle_mod.KaggleApi = _AuthFailMetaApi  # type: ignore[attr-defined]
+    assert clients_mod._sync_kaggle_dataset_metadata("wyattowalsh/agent-resources-db", tmp_path, initial_delay_s=0.0) is False
+    assert auth_attempts["n"] == 1
+
+    # Graceful degradation when KaggleApi.dataset_metadata_update persistently calls sys.exit(1)
     class _FailingMetaApi(_FakeKaggleApi):
         def dataset_metadata_update(self, _slug: str, _path: str) -> None:
             raise SystemExit(1)
 
     fake_kaggle_mod.KaggleApi = _FailingMetaApi  # type: ignore[attr-defined]
+    monkeypatch.setattr(clients_mod.time, "sleep", lambda _s: None)
     receipt2 = clients_mod.publish_kaggle_dataset(
         dataset_slug="wyattowalsh/agent-resources-db",
         work_dir=tmp_path,
     )
     assert receipt2["published"] is True
     assert receipt2["metadata_synced"] is False
+    html_skipped = render_dashboard_html(gold_df, work_dir=tmp_path, db_path=tmp_path / "agent_resources_medallion.db")
+    assert "Metadata Sync Skipped" in html_skipped
 
     # Exercise stage_cover_image repo-asset fallback and missing-asset warning path
     import agent_resources.kaggle_meta as km_mod

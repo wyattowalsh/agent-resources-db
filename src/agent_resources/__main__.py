@@ -8,7 +8,13 @@ from collections.abc import Sequence
 
 from ._version import __version__
 from .chartdb import export_schema_artifacts
-from .clients import DB_PATH, KAGGLE_DATASET_SLUG, WORK_DIR
+from .clients import (
+    DB_PATH,
+    KAGGLE_DATASET_SLUG,
+    WORK_DIR,
+    _sync_kaggle_dataset_metadata,
+    resolve_kaggle_credentials,
+)
 from .models import PipelineConfig
 from .pipeline import run_pipeline
 from .plugins import list_metrics, list_sources, list_taxonomy_rules, load_external_plugins
@@ -25,6 +31,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--force", action="store_true", help="Ignore TTL cache and force refetch")
     parser.add_argument("--only-sources", type=str, default="", help="Comma-separated allowlist of source plugins to run")
     parser.add_argument("--publish-kaggle", action="store_true", help="Publish exported artifacts to Kaggle Dataset via kagglehub")
+    parser.add_argument("--sync-kaggle-meta", action="store_true", help="Sync WORK_DIR/dataset-metadata.json & cover image to Kaggle Dataset without re-running ingestion")
     parser.add_argument("--kaggle-slug", type=str, default=KAGGLE_DATASET_SLUG, help="Target Kaggle Dataset slug (<owner>/<dataset>)")
     parser.add_argument("--dry-run", action="store_true", help="Run pipeline without publishing to Kaggle and print DQ summary")
     parser.add_argument("--export-schema", "--export-chartdb", dest="export_schema", action="store_true", help="Export ChartDB JSON, tbls/Liam ERD JSON, and DBML 2.0 schema artifacts from DB_PATH and exit")
@@ -36,6 +43,22 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--limit", type=int, default=15, help="Max rows per view when using --discover (default: 15)")
     args = parser.parse_args(argv)
+
+    if args.sync_kaggle_meta:
+        has_creds = resolve_kaggle_credentials()
+        synced = _sync_kaggle_dataset_metadata(args.kaggle_slug, WORK_DIR) if has_creds else False
+        print(
+            json.dumps(
+                {
+                    "dataset_slug": args.kaggle_slug,
+                    "dataset_url": f"https://www.kaggle.com/datasets/{args.kaggle_slug}",
+                    "credentials_found": has_creds,
+                    "metadata_synced": synced,
+                },
+                indent=2,
+            )
+        )
+        return 0 if synced else 1
 
     if args.discover:
         import sqlite3
